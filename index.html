@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102a35">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Cashflow">
+  <title>Cashflow Command Center</title>
+  <link rel="manifest" href="manifest.webmanifest">\n  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><div class="brand-mark">↗</div><div><div class="eyebrow">PERSONAL FINANCE</div><h1>Cashflow <span>Command</span></h1></div></div>
+      <button class="icon-button" id="backupTop" aria-label="Backup data" title="Backup data">⇩</button>
+    </header>
+
+    <main>
+      <section class="page active" id="page-overview">
+        <div class="welcome-row"><div><p class="eyebrow" id="todayLabel">YOUR MONEY, IN MOTION</p><h2>Overview</h2></div><span class="live-pill"><i></i> Local data</span></div>
+        <div class="balance-card">
+          <div class="balance-top"><span>PROJECTED BALANCE</span><span id="projectionDays">NEXT 30 DAYS</span></div>
+          <div class="balance-value" id="currentBalance">$0.00</div>
+          <div class="balance-foot"><span id="balanceHint">Based on your starting balance and entries</span><span id="lowPoint" class="low-point"></span></div>
+        </div>
+        <div class="metric-grid">
+          <article class="metric"><span class="metric-label">Income coming in</span><strong id="income30">$0</strong><small>Next 30 days</small></article>
+          <article class="metric"><span class="metric-label">Bills & spending</span><strong id="outflow30">$0</strong><small>Next 30 days</small></article>
+          <article class="metric"><span class="metric-label">Next payday</span><strong id="nextPayday">—</strong><small id="paydayAmount">Estimated deposit</small></article>
+          <article class="metric"><span class="metric-label">Lowest projected</span><strong id="lowestBalance">$0</strong><small id="lowestDate">Across projection</small></article>
+        </div>
+        <div class="section-heading"><div><p class="eyebrow">WHAT NEEDS ATTENTION</p><h3>Upcoming activity</h3></div><button class="text-button" data-go="timeline">Full timeline →</button></div>
+        <div class="activity-list" id="upcomingList"></div>
+        <div class="section-heading"><div><p class="eyebrow">YOUR CONTROL PANEL</p><h3>Quick actions</h3></div></div>
+        <div class="quick-grid">
+          <button class="quick-action" data-go="work"><span>＋</span><b>Log a workday</b><small>Hours, instant-pay %, cashout</small></button>
+          <button class="quick-action" data-go="bills"><span>▤</span><b>Add or edit a bill</b><small>Recurring or one-time</small></button>
+          <button class="quick-action" data-go="purchases"><span>◇</span><b>Plan a purchase</b><small>Find a safe buy date</small></button>
+          <button class="quick-action" id="backupAction"><span>⇩</span><b>Back up everything</b><small>Save a copy of your data</small></button>
+        </div>
+      </section>
+
+      <section class="page" id="page-timeline">
+        <div class="page-heading"><p class="eyebrow">THE ROAD AHEAD</p><h2>Timeline</h2><p>Every dollar in date order, with the running balance beside it.</p></div>
+        <div class="toolbar"><label class="field compact"><span>Show</span><select id="timelineRange"><option value="30">Next 30 days</option><option value="0">Next 60 days</option><option value="90" selected>Next 90 days</option><option value="180">Next 6 months</option></select></label><button class="primary small" id="addTransaction">＋ Entry</button></div>
+        <div class="timeline-summary" id="timelineSummary"></div>
+        <div class="timeline-list" id="timelineList"></div>
+      </section>
+
+      <section class="page" id="page-work">
+        <div class="page-heading"><p class="eyebrow">WORK & WEEKLY FORECAST</p><h2>Work & Pay</h2><p>Track gross earnings, your cumulative instant-pay limit, and cashouts. This starter version uses a generic Friday payday estimate.</p></div>
+        <div class="pay-hero"><div><span class="eyebrow">THIS PAYWEEK'S GROSS</span><strong id="weekGross">$0.00</strong></div><div><span class="eyebrow">INSTANT PAY AVAILABLE NOW</span><strong id="apAvailable">$0.00</strong></div></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Log a workday</h3><p>Instant-pay availability is calculated against cumulative Sunday–Saturday gross.</p></div></div>
+          <form id="workForm" class="form-grid">
+            <label class="field"><span>Work date</span><input type="date" id="workDate" required></label>
+            <label class="field"><span>Hours worked</span><input type="number" id="workHours" min="0" max="24" step=".25" value="8"></label>
+            <label class="field"><span>Hourly rate ($)</span><input type="number" id="workRate" min="0" step=".01"></label>
+            <label class="field"><span>Instant-pay percentage</span><div class="input-suffix"><input type="number" id="workApRate" min="0" max="100" step="1" value="0"><b>%</b></div></label>
+            <label class="field"><span>Actual cashout taken ($)</span><input type="number" id="workCashout" min="0" step=".01" placeholder="Exact amount, or leave blank for $0"></label>
+            <label class="field"><span>Notes (optional)</span><input type="text" id="workNotes" placeholder="Shift, PTO, premium…"></label>
+            <div class="form-note full" id="apHint">Enter hours and Instant-pay percentage to see the estimated available amount.</div>
+            <button class="primary full" type="submit">Save workday</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Paycheck assumptions</h3><p>Configure your own estimates for taxes and deductions.</p></div><button class="text-button" id="togglePaySettings">Edit</button></div>
+          <div class="form-note full" role="note"><strong>Important:</strong> This is a configurable planning estimate, not a payroll statement or tax calculation. Enter your own withholding and deduction assumptions before relying on projections.</div>
+          <div id="paySettingsView" class="settings-readout"></div>
+          <form id="paySettingsForm" class="form-grid hidden">
+            <label class="field"><span>New base hourly rate ($)</span><input type="number" step=".01" min="0" id="sRate"></label>
+            <label class="field"><span>Rate effective date</span><input type="date" id="sRateEffectiveDate"></label>
+            <label class="field"><span>Federal withholding (%)</span><input type="number" step=".01" id="sFederal"></label>
+            <label class="field"><span>Social Security (%)</span><input type="number" step=".01" id="sSS"></label>
+            <label class="field"><span>Medicare (%)</span><input type="number" step=".01" id="sMedicare"></label>
+            <label class="field"><span>State income tax (%)</span><input type="number" step=".01" id="sCO"></label>
+            <label class="field"><span>Other payroll deduction (%)</span><input type="number" step=".01" id="sFamli"></label>
+            <label class="field"><span>Benefits / pre-tax ($)</span><input type="number" step=".01" id="sBenefits"></label>
+            <label class="field"><span>401(k) (%)</span><input type="number" step=".01" id="s401k"></label>
+            <label class="field"><span>Garnishment (%)</span><input type="number" step=".01" id="sGarnishment"></label>
+            <label class="field"><span>Protected amount ($)</span><input type="number" step=".01" id="sProtected"></label>
+            <label class="field"><span>Fixed post-tax ($)</span><input type="number" step=".01" id="sFixed"></label>
+            <label class="field"><span>Default instant-pay rate (%)</span><input type="number" step="1" id="sAP"></label>
+            <button class="primary full" type="submit">Save assumptions</button>
+          </form>
+          <div class="pay-estimate" id="payEstimate"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Workday history</h3><p>Tap an entry to edit or remove it.</p></div></div>
+          <div id="workHistory" class="simple-list"></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-bills">
+        <div class="page-heading"><p class="eyebrow">RECURRING + ONE-TIME</p><h2>Bills</h2><p>Move a due date once. The next recurrence follows the new date.</p></div>
+        <div class="bill-stats" id="billStats"></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3 id="billFormTitle">Add a bill</h3><p>Every 30 days is different from the same day each month.</p></div></div>
+          <form id="billForm" class="form-grid">
+            <input type="hidden" id="billId">
+            <label class="field full"><span>Bill name</span><input id="billName" required placeholder="Rent, phone, subscription…"></label>
+            <label class="field"><span>Amount ($)</span><input type="number" id="billAmount" min="0" step=".01" required></label>
+            <label class="field"><span>Frequency</span><select id="billFrequency"><option value="manual">One-time / manual</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="every30">Every 30 days</option><option value="monthly">Monthly (same date)</option></select></label>
+            <label class="field"><span>Next due date</span><input type="date" id="billDue"></label>
+            <label class="field"><span>Category</span><select id="billCategory"><option>Bills</option><option>Housing</option><option>Utilities</option><option>Transportation</option><option>Groceries</option><option>Family</option><option>Subscriptions</option><option>Debt</option><option>Other</option></select></label>
+            <button class="primary full" type="submit">Save bill</button>
+            <button class="text-button full hidden" type="button" id="cancelBillEdit">Cancel edit</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Bill what-if planner</h3><p>Test a delay or one-time double payment before changing your real schedule.</p></div><span class="live-pill">Preview first</span></div>
+          <label class="field"><span>Choose a bill</span><select id="billScenarioSelect"></select></label>
+          <label class="field"><span>Proposed change</span><select id="billScenarioMode"><option value="move">Move the next payment to another date</option><option value="double">Skip one cycle, then pay double next cycle</option></select></label>
+          <label class="field" id="billScenarioDateWrap"><span>New payment date</span><input type="date" id="billScenarioDate"></label>
+          <button class="primary full" id="previewBillScenario" type="button">Preview cashflow impact</button>
+          <div id="billScenarioResult" class="purchase-result hidden"></div>
+          <button class="primary full" id="applyBillScenario" type="button" disabled>Apply this change to my schedule</button>
+          <p class="form-note">A reschedule in this app does not notify the biller or waive late fees. Confirm payment arrangements with the provider separately.</p>
+        </div>
+        <div class="section-heading"><div><p class="eyebrow">YOUR SCHEDULE</p><h3>Active bills</h3></div></div>
+        <div id="billList" class="bill-list"></div>
+      </section>
+
+      <section class="page" id="page-purchases">
+        <div class="page-heading"><p class="eyebrow">WISHLIST, WITH A REALISTIC PLAN</p><h2>Purchases</h2><p>Choose an item and the app finds the earliest date it fits without pushing a later balance below your safety buffer.</p></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Can I afford it?</h3><p>The simulator includes scheduled income, bills, and existing entries.</p></div></div>
+          <label class="field"><span>Choose a wishlist item</span><select id="purchaseSelect"></select></label>
+          <div class="form-grid purchase-inputs">
+            <label class="field"><span>Price to test ($)</span><input type="number" id="purchasePrice" min="0" step=".01"></label>
+            <label class="field"><span>Safety buffer ($)</span><input type="number" id="purchaseBuffer" min="0" step=".01"></label>
+          </div>
+          <button class="primary full" id="simulatePurchase">Find earliest safe date</button>
+          <div id="purchaseResult" class="purchase-result hidden"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Add a wishlist item</h3><p>Or edit one of the five current items from the Budget tab.</p></div></div>
+          <form id="purchaseForm" class="form-grid">
+            <input type="hidden" id="purchaseId">
+            <label class="field full"><span>Item</span><input id="purchaseName" required placeholder="What are you saving for?"></label>
+            <label class="field"><span>Estimated cost ($)</span><input id="purchaseCost" type="number" min="0" step=".01" required></label>
+            <label class="field"><span>Priority / category</span><input id="purchaseCategory" placeholder="Soon, Up next…"></label>
+            <label class="field full"><span>Details</span><textarea id="purchaseDetails" rows="2" placeholder="Notes, links, options…"></textarea></label>
+            <button class="primary full" type="submit">Save wishlist item</button>
+          </form>
+        </div>
+        <div id="purchaseList" class="purchase-list"></div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-heading"><p class="eyebrow">YOUR DATA, YOUR DEVICE</p><h2>Settings & backup</h2><p>Your data is stored locally in this browser. Export backups regularly, especially before changing phones.</p></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Starting point</h3><p>Change your opening balance or the date it applies to.</p></div></div>
+          <form id="startingForm" class="form-grid">
+            <label class="field"><span>Starting balance ($)</span><input type="number" id="startingBalance" step=".01"></label>
+            <label class="field"><span>Starting date</span><input type="date" id="startingDate"></label>
+            <label class="field"><span>Minimum safety buffer ($)</span><input type="number" id="startingBuffer" min="0" step=".01"></label>
+            <button class="primary full" type="submit">Save starting point</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Backup & restore</h3><p>Export a JSON backup or restore one you saved earlier.</p></div></div>
+          <button class="primary full" id="exportBackup">⇩ Export backup file</button>
+          <label class="secondary-button full">⇧ Restore from backup<input type="file" id="importBackup" accept=".json,application/json" hidden></label>
+          <p class="fine-print">Backups contain your balances, transactions, workdays, bills, purchases, and settings. Local storage is not cloud backup. Keep a copy somewhere safe.</p>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Starter data</h3><p>This public-safe version starts with empty sample data. Add your own transactions, bills, purchases, and pay settings on your device.</p></div></div>
+          <div class="import-summary" id="importSummary"></div>
+        </div>
+        <div class="panel danger-zone">
+          <h3>Reset this app</h3><p>Deletes local app data from this browser. Export a backup first.</p><button class="danger-button" id="resetData">Reset local data</button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-page="overview"><span>⌂</span><small>Home</small></button>
+      <button class="nav-item" data-page="timeline"><span>↗</span><small>Timeline</small></button>
+      <button class="nav-item" data-page="work"><span>◷</span><small>Work & Pay</small></button>
+      <button class="nav-item" data-page="bills"><span>▤</span><small>Bills</small></button>
+      <button class="nav-item" data-page="purchases"><span>◇</span><small>Wishlist</small></button>
+    </nav>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <dialog id="entryDialog">
+    <form method="dialog" id="entryForm">
+      <div class="dialog-head"><h3 id="entryDialogTitle">Add an entry</h3><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
+      <label class="field"><span>Description</span><input id="entryDescription" required></label>
+      <div class="form-grid">
+        <label class="field"><span>Date</span><input type="date" id="entryDate" required></label>
+        <label class="field"><span>Type</span><select id="entryType"><option value="expense">Cash out</option><option value="income">Cash in</option></select></label>
+      </div>
+      <label class="field"><span>Amount ($)</span><input type="number" id="entryAmount" min="0" step=".01" required></label>
+      <button class="primary full" id="saveEntry" value="default">Save entry</button>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>
