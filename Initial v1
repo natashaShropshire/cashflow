@@ -1,0 +1,608 @@
+const $ = (id) => document.getElementById(id);
+const money = (n) => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(n)||0);
+const iso = (d) => { const x=new Date(d); return new Date(x.getTime()-x.getTimezoneOffset()*60000).toISOString().slice(0,10); };
+const dateLabel = (s, opts={month:'short',day:'numeric'}) => s ? new Date(s+'T12:00:00').toLocaleDateString('en-US',opts) : 'No date';
+const uid = () => 'id-'+Math.random().toString(36).slice(2,10);
+const today = iso(new Date());
+let seed = null, state = null, editingWork = null, editingEntry = null, toastTimer, pendingBillScenario = null;
+const STORAGE='cashflow-command-center-public-v1';
+
+async function loadSeed(){
+  try{const r=await fetch('seed-data.json'); if(r.ok) seed=await r.json();}catch(e){}
+  const saved=localStorage.getItem(STORAGE);
+  if(saved){try{state=JSON.parse(saved);}catch(e){}}
+  if(!state){
+    const imported=seed||{transactions:[],bills:[],purchases:[],settings:{}};
+    state={
+      version:1, transactions:(imported.transactions||[]).map(t=>({...t,id:uid()})),
+      bills:(imported.bills||[]).map(b=>({...b,nextDue:b.nextDue||guessDue(b)})),
+      purchases:(imported.purchases||[]).map(p=>({...p})),
+      workdays:[], settings:{...defaultSettings(),...(imported.settings||{})},
+      meta:{importedFrom:imported.importedFrom||'No workbook import',importedAt:imported.importedAt||null}
+    };
+    save();
+  }
+  state.transactions ||= []; state.bills ||= []; state.purchases ||= []; state.workdays ||= [];
+  state.settings={...defaultSettings(),...(state.settings||{})};
+  if(!Array.isArray(state.settings.rateHistory)||!state.settings.rateHistory.length){state.settings.rateHistory=[{effectiveDate:state.settings.rateEffectiveDate||state.settings.startingDate||today,rate:Number(state.settings.hourlyRate)||0}];}
+  state.settings.rateHistory.sort((a,b)=>String(a.effectiveDate).localeCompare(String(b.effectiveDate)));
+  state.meta ||= {};
+  state.meta.payrollModelVersion=1;
+  if((state.meta.wishlistSourceVersion||0)<2){
+    const legacy=state.purchases.filter(p=>/^purchase-\d+$/.test(String(p.id||'')));
+    if(legacy.length>=30){
+      legacy.forEach(p=>p.active=false);
+      const existing=new Set(state.purchases.map(p=>p.id));
+      (seed?.purchases||[]).forEach(p=>{if(!existing.has(p.id))state.purchases.push({...p});});
+    }
+    state.meta.wishlistSourceVersion=2;
+  }
+  state.bills.forEach(b=>{if(!b.nextDue)b.nextDue=guessDue(b);});
+  save();
+}
+function defaultSettings(){return {hourlyRate:0,rateEffectiveDate:today,rateHistory:[],anytimePayRate:0,federalRate:0,socialSecurityRate:0,medicareRate:0,coStateRate:0,famliRate:0,benefits:0,'401kRate':0,fixedPostTax:0,garnishmentRate:0,garnishmentProtected:0,startingBalance:0,startingDate:today,buffer:0};}
+function save(){localStorage.setItem(STORAGE,JSON.stringify(state));}
+function guessDue(b){
+  const now=new Date(today+'T12:00:00');
+  if(b.frequency==='monthly'){
+    const day=Number(b.dayOfMonth)||Number((b.dueText||'').match(/\\d+/)?.[0])||1;
+    const make=(year,month)=>new Date(year,month,Math.min(day,new Date(year,month+1,0).getDate()));
+    let d=make(now.getFullYear(),now.getMonth());
+    if(d<now)d=make(now.getFullYear(),now.getMonth()+1);
+    return iso(d);
+  }
+  if(b.frequency==='weekly'||b.frequency==='biweekly'){
+    const match=(b.dueText||'').match(/(Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/i);
+    const target={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6}[(match?.[1]||'Wed').slice(0,1).toUpperCase()+(match?.[1]||'Wed').slice(1,3).toLowerCase()]??3;
+    const d=new Date(now);
+    d.setDate(d.getDate()+((target-d.getDay()+7)%7));
+    return iso(d);
+  }
+  if(b.frequency==='every30')return iso(new Date(now.getTime()+30*86400000));
+  // A manual bill with no explicit date must stay unscheduled.
+  return b.nextDue||null;
+}
+function parseDate(s){return new Date(s+'T12:00:00');}
+function addDays(s,n){const d=parseDate(s);d.setDate(d.getDate()+n);return iso(d);}
+function nextDueAfter(b,from){
+  if(b.frequency==='weekly')return addDays(from,7);
+  if(b.frequency==='biweekly')return addDays(from,14);
+  if(b.frequency==='every30')return addDays(from,30);
+  if(b.frequency==='monthly'){const d=parseDate(from);d.setMonth(d.getMonth()+1);const day=b.dayOfMonth||d.getDate();d.setDate(1);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return iso(d);}
+  return null;
+}
+function activeBillsEvents(start,end,bills=state.bills){
+  const out=[];
+  bills.filter(b=>b.active!==false).forEach(b=>{
+    if(!b.nextDue)return;
+    let d=b.nextDue, guard=0, first=true;
+    while(d<=end&&guard++<100){
+      const amount=first&&b.nextAmount!=null?Number(b.nextAmount):Number(b.amount||0);
+      if(d>=start)out.push({id:`${b.id}-${d}`,date:d,amount:-amount,description:b.name,kind:'bill',sourceId:b.id});
+      first=false;d=nextDueAfter(b,d); if(!d)break;
+    }
+  });
+  return out;
+}
+function weekStart(s){const d=parseDate(s);d.setDate(d.getDate()-d.getDay());return iso(d);}
+function rateForDate(date){const history=(state.settings.rateHistory||[]).filter(x=>x.effectiveDate<=date).sort((a,b)=>a.effectiveDate.localeCompare(b.effectiveDate));return Math.max(0,Number(history.length?history[history.length-1].rate:((state.settings.rateHistory||[])[0]?.rate??state.settings.hourlyRate))||0);}
+function workGross(w){return Math.max(0,Number(w.hours)||0)*Math.max(0,Number(w.rate)||rateForDate(w.date));}
+function workWeekData(date){
+  const start=weekStart(date),end=addDays(start,6);
+  const days=state.workdays.filter(w=>w.date>=start&&w.date<=end).sort((a,b)=>a.date.localeCompare(b.date));
+  let cumulative=0,withdrawn=0,available=0;
+  const detail=days.map(w=>{cumulative+=workGross(w);const cap=cumulative*(Number(w.apRate)||0)/100;available=Math.max(0,cap-withdrawn);const cash=Number(w.cashout)||0;withdrawn+=cash;return {...w,gross:workGross(w),cap,availableBeforeCash:available,remainingAfter:Math.max(0,cap-withdrawn)};});
+  const gross=days.reduce((s,w)=>s+workGross(w),0);
+  const rate=days.length?Number(days[days.length-1].apRate)||state.settings.anytimePayRate*100:state.settings.anytimePayRate*100;
+  const cap=gross*rate/100;
+  return {start,end,days,gross,withdrawn,cap,available:Math.max(0,cap-withdrawn),detail,rate};
+}
+function estimatedNet(gross){
+  const s=state.settings,g=Math.max(0,Number(gross)||0);
+  const pretax=(Number(s.benefits)||0)+g*(Number(s['401kRate'])||0);
+  const federal=g*Number(s.federalRate||0);
+  const ss=g*(Number(s.socialSecurityRate)||0);
+  const medicare=g*(Number(s.medicareRate)||0);
+  const colorado=g*Number(s.coStateRate||0);
+  const famli=g*(Number(s.famliRate)||0);
+  const disposable=Math.max(0,g-pretax-federal-ss-medicare-colorado-famli);
+  const garnishment=Math.max(0,Math.min(disposable*(Number(s.garnishmentRate)||0),disposable-(Number(s.garnishmentProtected)||0)));
+  return Math.max(0,disposable-garnishment-(Number(s.fixedPostTax)||0));
+}
+function paydayEvents(start,end){
+  const weeks=new Map();
+  state.workdays.forEach(w=>{const key=weekStart(w.date);if(!weeks.has(key))weeks.set(key,[]);weeks.get(key).push(w);});
+  const out=[];
+  for(const [wk,days] of weeks){
+    const payDate=addDays(wk,12); // Generic Friday payday after the Sunday-Saturday workweek
+    if(payDate<start||payDate>end)continue;
+    const gross=days.reduce((a,w)=>a+workGross(w),0);
+    const ap=days.reduce((a,w)=>a+(Number(w.cashout)||0),0);
+    const net=estimatedNet(gross);
+    out.push({date:payDate,amount:Math.max(0,net-ap),description:`Weekly paycheck (${dateLabel(wk)} week)`,kind:'payday',gross,ap,net});
+  }
+  return out;
+}
+function transactionEvents(start,end){
+  return state.transactions.filter(t=>t.date>=start&&t.date<=end).map(t=>({...t,amount:Number(t.amount)||0}));
+}
+function apCashoutEvents(start,end){
+  return state.workdays.filter(w=>w.date>=start&&w.date<=end&&(Number(w.cashout)||0)>0)
+    .map(w=>({id:`ap-${w.id}`,date:w.date,amount:Number(w.cashout),description:'Instant pay cashout',kind:'ap',sourceId:w.id}));
+}
+function allEvents(start,end,billsOverride=null){
+  return [...transactionEvents(start,end),...apCashoutEvents(start,end),...activeBillsEvents(start,end,billsOverride||state.bills),...paydayEvents(start,end)].sort((a,b)=>a.date.localeCompare(b.date));
+}
+function projection(days=180,includePurchase=null,billsOverride=null){
+  const start=state.settings.startingDate||today,end=addDays(today,days);
+  const events=allEvents(today,end,billsOverride);
+  let balance=Number(state.settings.startingBalance)||0;
+  // Bring opening balance forward to today using dated entries from the starting date.
+  const past=allEvents(start,addDays(today,-1));
+  past.forEach(e=>balance+=Number(e.amount)||0);
+  const rows=[],byDate=new Map();
+  events.forEach(e=>{if(!byDate.has(e.date))byDate.set(e.date,[]);byDate.get(e.date).push(e);});
+  let low={balance,date:today};
+  for(let d=today;d<=end;d=addDays(d,1)){
+    const dayEvents=byDate.get(d)||[];
+    dayEvents.forEach(e=>balance+=Number(e.amount)||0);
+    if(includePurchase&&includePurchase.date===d)balance-=includePurchase.amount;
+    if(balance<low.balance)low={balance,date:d};
+    rows.push({date:d,events:dayEvents,balance});
+  }
+  return {rows,ending:balance,low,events};
+}
+function forecastBalanceOn(date){
+  const start=state.settings.startingDate||today;
+  let balance=Number(state.settings.startingBalance)||0;
+  allEvents(start,date).forEach(e=>balance+=Number(e.amount)||0);
+  return balance;
+}
+function render(){
+  renderOverview();renderTimeline();renderWork();renderBills();renderPurchases();renderSettings();
+}
+function renderOverview(){
+  const p=projection(180),monthEnd=addDays(today,30);
+  const next30=p.events.filter(e=>e.date<=monthEnd);
+  const income=next30.filter(e=>e.amount>0).reduce((a,e)=>a+e.amount,0);
+  const out=next30.filter(e=>e.amount<0).reduce((a,e)=>a-e.amount,0);
+  $('currentBalance').textContent=money(forecastBalanceOn(today));
+  $('income30').textContent=money(income);$('outflow30').textContent=money(out);
+  $('lowestBalance').textContent=money(p.low.balance);$('lowestDate').textContent=`${dateLabel(p.low.date)} · next 6 months`;
+  $('lowPoint').textContent=p.low.balance<0?'⚠ projected below $0':p.low.balance<Number(state.settings.buffer||0)?'Below your buffer':'';
+  const payday=p.events.filter(e=>e.kind==='payday'&&e.date>=today).sort((a,b)=>a.date.localeCompare(b.date))[0];
+  $('nextPayday').textContent=payday?dateLabel(payday.date):'—';$('paydayAmount').textContent=payday?money(payday.amount)+' estimated':'Log workdays to forecast';
+  $('todayLabel').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}).toUpperCase();
+  const up=p.events.filter(e=>e.date>=today).slice(0,6);
+  $('upcomingList').innerHTML=up.length?up.map(e=>`<div class="activity-item"><div class="activity-main"><b>${esc(e.description)}</b><small>${dateLabel(e.date)} · ${e.kind==='bill'?'Scheduled bill':e.kind==='payday'?'Payday':'Budget entry'}</small></div><span class="amount ${e.amount>=0?'positive':'negative'}">${e.amount>=0?'+':'−'}${money(Math.abs(e.amount))}</span></div>`).join(''):'<div class="empty-state">Nothing scheduled yet. Add a bill or workday to build your forecast.</div>';
+}
+function renderTimeline(){
+  const days=Number($('timelineRange').value||90),p=projection(days),items=[];
+  $('timelineSummary').innerHTML=`<span class="summary-chip">End balance: <b>${money(p.ending)}</b></span><span class="summary-chip">Lowest: <b>${money(p.low.balance)}</b> on ${dateLabel(p.low.date)}</span>`;
+  p.rows.forEach(row=>row.events.forEach(e=>items.push({...e,running:row.balance})));
+  $('timelineList').innerHTML=items.length?items.map(e=>`<div class="timeline-item"><div class="timeline-date">${dateLabel(e.date)}</div><div class="timeline-main"><b>${esc(e.description)}</b><small>${e.kind==='bill'?'Recurring bill':e.kind==='payday'?'Estimated direct deposit':e.kind==='income'?'Income':'Budget entry'}</small></div><div style="text-align:right"><div class="amount ${e.amount>=0?'positive':'negative'}">${e.amount>=0?'+':'−'}${money(Math.abs(e.amount))}</div><div class="timeline-running">${money(e.running)}</div></div>${e.kind!=='bill'&&e.kind!=='payday'?`<button class="mini-button" data-edit-entry="${e.id}">Edit</button>`:''}</div>`).join(''):'<div class="empty-state">No entries in this range.</div>';
+  $('timelineList').querySelectorAll('[data-edit-entry]').forEach(b=>b.addEventListener('click',()=>editEntry(b.dataset.editEntry)));
+}
+function renderWork(){
+  const wk=workWeekData(today);
+  $('weekGross').textContent=money(wk.gross);$('apAvailable').textContent=money(wk.available);
+  $('workDate').value ||= today;$('workRate').value ||= rateForDate($('workDate').value);
+  $('workApRate').value ||= Math.round(state.settings.anytimePayRate*100);
+  const history=[...state.workdays].sort((a,b)=>b.date.localeCompare(a.date));
+  $('workHistory').innerHTML=history.length?history.map(w=>`<div class="simple-item"><div class="simple-main"><b>${dateLabel(w.date)} · ${Number(w.hours).toFixed(2)} hrs</b><small>${money(workGross(w))} gross · Instant pay ${w.apRate}% · cashed out ${money(w.cashout||0)} ${w.notes?'· '+esc(w.notes):''}</small></div><button class="mini-button" data-work-edit="${w.id}">Edit</button></div>`).join(''):'<div class="empty-state">No workdays logged yet. Add one to start the instant-pay and payday forecast.</div>';
+  $('workHistory').querySelectorAll('[data-work-edit]').forEach(b=>b.addEventListener('click',()=>editWork(b.dataset.workEdit)));
+  renderPaySettings();
+  const totalGross=wk.gross,net=estimatedNet(totalGross),ap=wk.withdrawn;
+  $('payEstimate').innerHTML=`<div>Estimated weekly take-home before AP: <strong>${money(net)}</strong></div><div>Instant-pay cashouts already withdrawn: <strong>${money(ap)}</strong></div><div>Estimated Friday paycheck deposit: <strong>${money(Math.max(0,net-ap))}</strong></div><small class="muted">Withholding and deductions are estimated from total gross, not gross minus instant-pay cashouts. Actual payroll may differ.</small>`;
+}
+function renderPaySettings(){
+  const s=state.settings;
+  const pairs=[['Current configured hourly rate',money(rateForDate(today))],['Next scheduled rate change',(s.rateHistory||[]).filter(x=>x.effectiveDate>today).sort((a,b)=>a.effectiveDate.localeCompare(b.effectiveDate)).map(x=>`${money(x.rate)} on ${dateLabel(x.effectiveDate)}`).join(', ')||'None'],['Federal withholding',(s.federalRate*100).toFixed(2)+'%'],['Social Security',(s.socialSecurityRate*100).toFixed(2)+'%'],['Medicare',(s.medicareRate*100).toFixed(2)+'%'],['State income tax',(s.coStateRate*100).toFixed(2)+'%'],['CO FAMLI',(s.famliRate*100).toFixed(2)+'%'],['Garnishment',(s.garnishmentRate*100).toFixed(0)+'%'],['Fixed post-tax',money(s.fixedPostTax)]];
+  $('paySettingsView').innerHTML=pairs.map(([a,b])=>`<div class="setting-chip"><small>${a}</small><b>${b}</b></div>`).join('');
+}
+function renderBills(){
+  const active=state.bills.filter(b=>b.active!==false);
+  const selected=$('billScenarioSelect')?.value;
+  if($('billScenarioSelect'))$('billScenarioSelect').innerHTML=active.map(b=>`<option value="${b.id}">${esc(b.name)} · ${money(b.amount)}</option>`).join('')||'<option value="">No active bills</option>';
+  if(selected&&$('billScenarioSelect')&&active.some(b=>b.id===selected))$('billScenarioSelect').value=selected;
+  $('billStats').innerHTML=`<span class="summary-chip">${active.length} active bills</span><span class="summary-chip">${money(active.reduce((a,b)=>a+Number(b.amount||0),0))} scheduled per occurrence</span>`;
+  $('billList').innerHTML=active.length?active.sort((a,b)=>(a.nextDue||'').localeCompare(b.nextDue||'')).map(b=>`<div class="bill-item"><div class="bill-main"><b>${esc(b.name)}</b><div class="bill-meta">${money(b.amount)} · ${freqLabel(b.frequency)} · next ${dateLabel(b.nextDue)}</div></div><div class="bill-actions"><button class="mini-button" data-bill-edit="${b.id}">Edit</button><button class="mini-button" data-bill-paid="${b.id}">Paid</button></div></div>`).join(''):'<div class="empty-state">No active bills yet.</div>';
+  $('billList').querySelectorAll('[data-bill-edit]').forEach(b=>b.addEventListener('click',()=>editBill(b.dataset.billEdit)));
+  $('billList').querySelectorAll('[data-bill-paid]').forEach(b=>b.addEventListener('click',()=>markBillPaid(b.dataset.billPaid)));
+}
+function freqLabel(f){return ({manual:'One-time',weekly:'Weekly',biweekly:'Every 2 weeks',every30:'Every 30 days',monthly:'Monthly'})[f]||f;}
+function renderPurchases(){
+  const active=state.purchases.filter(p=>p.active!==false);
+  $('purchaseSelect').innerHTML=active.map(p=>`<option value="${p.id}">${esc(p.name)} · ${money(p.cost)}</option>`).join('')||'<option value="">No wishlist items</option>';
+  const chosen=active.find(p=>p.id===$('purchaseSelect').value)||active[0];
+  if(chosen){$('purchaseSelect').value=chosen.id;if(!$('purchasePrice').dataset.touched)$('purchasePrice').value=chosen.cost;}
+  $('purchaseBuffer').value=state.settings.buffer||0;
+  $('purchaseList').innerHTML=active.length?active.map(p=>`<div class="purchase-item"><div class="purchase-main"><b>${esc(p.name)}</b><small>${money(p.cost)} · ${esc(p.category||'Uncategorized')}</small>${p.details?`<small>${esc(p.details).slice(0,180)}</small>`:''}</div><div class="purchase-actions"><button class="mini-button" data-purchase-edit="${p.id}">Edit</button><button class="mini-button" data-purchase-select="${p.id}">Plan</button></div></div>`).join(''):'<div class="empty-state">Your wishlist is empty. Add something you are saving for.</div>';
+  $('purchaseList').querySelectorAll('[data-purchase-edit]').forEach(b=>b.addEventListener('click',()=>editPurchase(b.dataset.purchaseEdit)));
+  $('purchaseList').querySelectorAll('[data-purchase-select]').forEach(b=>b.addEventListener('click',()=>{$('purchaseSelect').value=b.dataset.purchaseSelect;$('purchasePrice').dataset.touched='';renderPurchases();simulatePurchase();}));
+}
+function renderSettings(){
+  $('startingBalance').value=state.settings.startingBalance;$('startingDate').value=state.settings.startingDate;$('startingBuffer').value=state.settings.buffer;
+  $('importSummary').innerHTML=`Source workbook: <b>${esc(state.meta?.importedFrom||'Not recorded')}</b><br>Imported budget entries: <b>${state.transactions.length}</b><br>Bill entries: <b>${state.bills.length}</b><br>Wishlist items: <b>${state.purchases.length}</b><br>Workdays logged in app: <b>${state.workdays.length}</b>`;
+}
+function showPage(name){
+  document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+name));
+  document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===name));
+  if(name==='overview')renderOverview();
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2400);}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function editWork(id){
+  const w=state.workdays.find(x=>x.id===id);if(!w)return;
+  editingWork=id;$('workDate').value=w.date;$('workHours').value=w.hours;$('workRate').value=w.rate||rateForDate(w.date);$('workApRate').value=w.apRate;$('workCashout').value=w.cashout;$('workNotes').value=w.notes||'';
+  $('workForm').querySelector('button[type=submit]').textContent='Update workday';window.scrollTo({top:0,behavior:'smooth'});
+}
+function editBill(id){
+  const b=state.bills.find(x=>x.id===id);if(!b)return;
+  $('billId').value=b.id;$('billName').value=b.name;$('billAmount').value=b.amount;$('billFrequency').value=b.frequency;$('billDue').value=b.nextDue;$('billCategory').value=b.category||'Bills';$('billFormTitle').textContent='Edit bill';$('cancelBillEdit').classList.remove('hidden');$('billForm').scrollIntoView({behavior:'smooth'});
+}
+function resetBillForm(){ $('billForm').reset();$('billId').value='';$('billFormTitle').textContent='Add a bill';$('cancelBillEdit').classList.add('hidden');$('billDue').value=today;}
+function markBillPaid(id){
+  const b=state.bills.find(x=>x.id===id);if(!b)return;
+  const d=b.nextDue||today;
+  state.transactions.push({id:uid(),date:d,amount:-Number(b.nextAmount??b.amount),description:`${b.name} (paid)`,kind:'expense'});
+  delete b.nextAmount;const next=nextDueAfter(b,d);if(next)b.nextDue=next;else b.active=false;
+  save();render();toast(next?'Marked paid. Next due date advanced.':'Marked paid and closed.');
+}
+
+function previewBillScenario(){
+  const id=$('billScenarioSelect').value,b=state.bills.find(x=>x.id===id);if(!b||!b.nextDue)return toast('Choose a bill with a scheduled next due date.');
+  const mode=$('billScenarioMode').value;let nextDue=b.nextDue,nextAmount=b.nextAmount;
+  if(mode==='double'){nextDue=nextDueAfter(b,b.nextDue);if(!nextDue)return toast('This bill has no recurring next date to defer to.');nextAmount=Number(b.amount||0)*2;}
+  else{nextDue=$('billScenarioDate').value;if(!nextDue)return toast('Choose the new payment date.');nextAmount=b.nextAmount??b.amount;}
+  const scenarioBills=state.bills.map(x=>x.id===id?{...x,nextDue,nextAmount}:x);
+  const base=projection(365),test=projection(365,null,scenarioBills);pendingBillScenario={id,nextDue,nextAmount};
+  const box=$('billScenarioResult');box.classList.remove('hidden','unsafe');
+  const delta=test.low.balance-base.low.balance;box.innerHTML=`<b>Preview only · ${esc(b.name)}</b><br>Next payment: ${dateLabel(b.nextDue)} → ${dateLabel(nextDue)}<br>Next payment amount: ${money(nextAmount??b.amount)}<br><br>Original lowest projected balance: <b>${money(base.low.balance)}</b> on ${dateLabel(base.low.date)}<br>Scenario lowest projected balance: <b>${money(test.low.balance)}</b> on ${dateLabel(test.low.date)}<br>Change in lowest balance: <b class="${delta>=0?'positive':'negative'}">${delta>=0?'+':''}${money(delta)}</b><br><small>Future recurring payments return to the regular bill amount after this next occurrence. Nothing has changed in your actual schedule yet.</small>`;
+  $('applyBillScenario').disabled=false;
+}
+function applyBillScenario(){
+  if(!pendingBillScenario)return toast('Preview a bill change first.');
+  state.bills=state.bills.map(b=>b.id===pendingBillScenario.id?{...b,nextDue:pendingBillScenario.nextDue,nextAmount:pendingBillScenario.nextAmount}:b);
+  pendingBillScenario=null;save();$('billScenarioResult').classList.add('hidden');$('applyBillScenario').disabled=true;render();toast('Bill scenario applied to your schedule.');
+}
+
+function editPurchase(id){
+  const p=state.purchases.find(x=>x.id===id);if(!p)return;
+  $('purchaseId').value=p.id;$('purchaseName').value=p.name;$('purchaseCost').value=p.cost;$('purchaseCategory').value=p.category||'';$('purchaseDetails').value=p.details||'';
+  $('purchaseForm').scrollIntoView({behavior:'smooth'});
+}
+function simulatePurchase(){
+  const p=state.purchases.find(x=>x.id===$('purchaseSelect').value);if(!p)return toast('Add a wishlist item first.');
+  const price=Math.max(0,Number($('purchasePrice').value)||0),buffer=Math.max(0,Number($('purchaseBuffer').value)||0);
+  const pjt=projection(365);
+  const startBal=forecastBalanceOn(today);
+  if(startBal-price<buffer){/* Search future dates below. */}
+  let found=null;
+  for(let i=0;i<pjt.rows.length;i++){
+    const remainingLow=Math.min(...pjt.rows.slice(i).map(r=>r.balance));
+    if(remainingLow-price>=buffer){found=pjt.rows[i].date;break;}
+  }
+  const box=$('purchaseResult');box.classList.remove('hidden','unsafe');
+  if(found){const after=pjt.rows.filter(r=>r.date>=found);const lowestAfter=Math.min(...after.map(r=>r.balance))-price;box.innerHTML=`<b>Earliest safe date: ${dateLabel(found,{month:'long',day:'numeric',year:'numeric'})}</b><br>Lowest projected balance after buying: <b>${money(lowestAfter)}</b>.<br><small>Every projected day after this date stays at or above your ${money(buffer)} buffer through the 12-month forecast.</small>`;}
+  else{box.classList.add('unsafe');box.innerHTML=`No safe purchase date found in the next 12 months while keeping a ${money(buffer)} buffer. The lowest projected balance is ${money(pjt.low.balance)} on ${dateLabel(pjt.low.date)}. Try a lower price or adjust your work/bills forecast.`;}
+}
+function editEntry(id){
+  const e=state.transactions.find(x=>x.id===id);if(!e)return;
+  editingEntry=id;$('entryDialogTitle').textContent='Edit entry';$('entryDescription').value=e.description;$('entryDate').value=e.date;$('entryType').value=e.amount>=0?'income':'expense';$('entryAmount').value=Math.abs(e.amount);$('entryDialog').showModal();
+}
+function exportBackup(){
+  const blob=new Blob([JSON.stringify({...state,backupCreated:new Date().toISOString()},null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`cashflow-backup-${today}.json`;a.click();URL.revokeObjectURL(url);toast('Backup file created.');
+}
+function restoreBackup(file){
+  const reader=new FileReader();reader.onload=()=>{try{const incoming=JSON.parse(reader.result);if(!incoming||!Array.isArray(incoming.transactions)||!Array.isArray(incoming.bills)||!Array.isArray(incoming.purchases))throw new Error('Not a Cashflow backup');state={...incoming,settings:{...defaultSettings(),...(incoming.settings||{})},workdays:incoming.workdays||[]};save();render();toast('Backup restored successfully.');}catch(e){toast('Could not restore that backup.');}};reader.readAsText(file);
+}
+function init(){
+  document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>showPage(b.dataset.page)));
+  document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>showPage(b.dataset.go)));
+  $('backupTop').onclick=$('backupAction').onclick=$('exportBackup').onclick=exportBackup;
+  $('timelineRange').onchange=renderTimeline;
+  $('addTransaction').onclick=()=>{editingEntry=null;$('entryForm').reset();$('entryDialogTitle').textContent='Add an entry';$('entryDate').value=today;$('entryDialog').showModal();};
+  $('entryForm').addEventListener('submit',e=>{e.preventDefault();const amount=Math.abs(Number($('entryAmount').value)||0)*( $('entryType').value==='income'?1:-1);const item={id:editingEntry||uid(),date:$('entryDate').value,amount,description:$('entryDescription').value.trim(),kind:$('entryType').value};if(editingEntry){state.transactions=state.transactions.map(x=>x.id===editingEntry?item:x);}else state.transactions.push(item);editingEntry=null;save();$('entryDialog').close();render();toast('Entry saved.');});
+  $('workForm').addEventListener('submit',e=>{e.preventDefault();const date=$('workDate').value,hours=Number($('workHours').value)||0,rate=Number($('workRate').value)||rateForDate(date),apRate=Number($('workApRate').value)||0;const other=state.workdays.filter(w=>w.id!==editingWork&&weekStart(w.date)===weekStart(date)&&w.date<=date);const cumulative=other.reduce((s,w)=>s+workGross(w),0)+hours*rate;const prior=other.reduce((s,w)=>s+(Number(w.cashout)||0),0);const max=Math.max(0,cumulative*apRate/100-prior);const cash=$('workCashout').value===''?0:Math.max(0,Number($('workCashout').value)||0);const w={id:editingWork||uid(),date,hours,rate,apRate,cashout:cash,notes:$('workNotes').value.trim()};if(editingWork)state.workdays=state.workdays.map(x=>x.id===editingWork?w:x);else state.workdays.push(w);editingWork=null;$('workForm').reset();$('workDate').value=today;$('workRate').value=rateForDate(today);$('workApRate').value=Math.round(state.settings.anytimePayRate*100);$('workForm').querySelector('button[type=submit]').textContent='Save workday';save();render();toast(cash>max?`Workday saved. Actual cashout ${money(cash)} is above the estimated instant-pay limit ${money(max)}; recorded as entered.`:`Workday saved. Actual instant-pay cashout: ${money(cash)}`);});
+  const updateApHint=()=>{const hours=Number($('workHours').value)||0,rate=Number($('workRate').value)||rateForDate($('workDate').value||today),ap=Number($('workApRate').value)||0,date=$('workDate').value||today;const other=state.workdays.filter(w=>w.id!==editingWork&&weekStart(w.date)===weekStart(date)&&w.date<=date);const gross=other.reduce((s,w)=>s+workGross(w),0)+hours*rate;const taken=other.reduce((s,w)=>s+(Number(w.cashout)||0),0);const available=Math.max(0,gross*ap/100-taken);$('apHint').textContent=`Cumulative gross through this date: ${money(gross)}. Instant-pay limit at ${ap}%: ${money(gross*ap/100)}. Cashouts already made through this date: ${money(taken)}. Estimated available now: ${money(available)}. Enter the exact amount actually withdrawn below; blank means $0, not the maximum.`;};
+  ['workHours','workRate','workApRate','workDate'].forEach(id=>$(id).addEventListener('input',updateApHint));
+  $('workDate').addEventListener('change',()=>{if(!editingWork)$('workRate').value=rateForDate($('workDate').value||today);updateApHint();});
+  $('togglePaySettings').onclick=()=>{const f=$('paySettingsForm');f.classList.toggle('hidden');if(!f.classList.contains('hidden')){const s=state.settings;[['sRate','hourlyRate'],['sFederal','federalRate'],['sSS','socialSecurityRate'],['sMedicare','medicareRate'],['sCO','coStateRate'],['sFamli','famliRate'],['sBenefits','benefits'],['s401k','401kRate'],['sGarnishment','garnishmentRate'],['sProtected','garnishmentProtected'],['sFixed','fixedPostTax']].forEach(([id,k])=>$(id).value=Number(s[k]||0)*(['sFederal','sSS','sMedicare','sCO','sFamli','s401k','sGarnishment'].includes(id)?100:1));$('sRate').value=rateForDate(today);$('sRateEffectiveDate').value=today;$('sAP').value=Math.round(s.anytimePayRate*100);}};
+  $('paySettingsForm').onsubmit=e=>{e.preventDefault();const oldRate=rateForDate($('sRateEffectiveDate').value||today);const newRate=Math.max(0,Number($('sRate').value)||0);const effectiveDate=$('sRateEffectiveDate').value||today;const map=[['sFederal','federalRate',.01],['sSS','socialSecurityRate',.01],['sMedicare','medicareRate',.01],['sCO','coStateRate',.01],['sFamli','famliRate',.01],['sBenefits','benefits',1],['s401k','401kRate',.01],['sGarnishment','garnishmentRate',.01],['sProtected','garnishmentProtected',1],['sFixed','fixedPostTax',1],['sAP','anytimePayRate',.01]];map.forEach(([id,k,m])=>state.settings[k]=(Number($(id).value)||0)*m);if(Math.abs(newRate-oldRate)>.0001){state.settings.rateHistory=(state.settings.rateHistory||[]).filter(x=>x.effectiveDate!==effectiveDate);state.settings.rateHistory.push({effectiveDate,rate:newRate});state.settings.rateHistory.sort((a,b)=>a.effectiveDate.localeCompare(b.effectiveDate));state.settings.hourlyRate=newRate;state.settings.rateEffectiveDate=effectiveDate;}save();render();toast('Pay assumptions saved. Rate history preserved by effective date.');};
+  $('previewBillScenario').onclick=previewBillScenario;$('applyBillScenario').onclick=applyBillScenario;$('billScenarioMode').onchange=()=>{$('billScenarioDateWrap').classList.toggle('hidden',$('billScenarioMode').value!=='move');pendingBillScenario=null;$('applyBillScenario').disabled=true;$('billScenarioResult').classList.add('hidden');};$('billScenarioSelect').onchange=()=>{pendingBillScenario=null;$('applyBillScenario').disabled=true;$('billScenarioResult').classList.add('hidden');const b=state.bills.find(x=>x.id===$('billScenarioSelect').value);if(b&&b.nextDue)$('billScenarioDate').value=b.nextDue;};
+  $('billForm').onsubmit=e=>{e.preventDefault();const id=$('billId').value;const due=$('billDue').value,frequency=$('billFrequency').value;const nextDue=due|| (frequency==='manual'?null:guessDue({frequency,dueText:'',dayOfMonth:null}));const b={id:id||uid(),name:$('billName').value.trim(),amount:Number($('billAmount').value)||0,frequency,nextDue,category:$('billCategory').value,dayOfMonth:due?parseDate(due).getDate():null,active:true};if(id)state.bills=state.bills.map(x=>x.id===id?{...x,...b}:x);else state.bills.push(b);save();resetBillForm();render();toast('Bill saved.');};
+  $('cancelBillEdit').onclick=resetBillForm;$('billDue').value=today;
+  $('purchaseForm').onsubmit=e=>{e.preventDefault();const id=$('purchaseId').value;const p={id:id||uid(),name:$('purchaseName').value.trim(),cost:Number($('purchaseCost').value)||0,category:$('purchaseCategory').value,details:$('purchaseDetails').value.trim(),active:true};if(id)state.purchases=state.purchases.map(x=>x.id===id?p:x);else state.purchases.push(p);$('purchaseForm').reset();$('purchaseId').value='';save();render();toast('Wishlist item saved.');};
+  $('purchaseSelect').onchange=()=>{$('purchasePrice').dataset.touched='';const p=state.purchases.find(x=>x.id===$('purchaseSelect').value);if(p)$('purchasePrice').value=p.cost;};
+  $('purchasePrice').oninput=()=>{$('purchasePrice').dataset.touched='1';};
+  $('simulatePurchase').onclick=simulatePurchase;
+  $('startingForm').onsubmit=e=>{e.preventDefault();state.settings.startingBalance=Number($('startingBalance').value)||0;state.settings.startingDate=$('startingDate').value||today;state.settings.buffer=Number($('startingBuffer').value)||0;save();render();toast('Starting point saved.');};
+  $('importBackup').onchange=e=>{if(e.target.files[0])restoreBackup(e.target.files[0]);e.target.value='';};
+  $('resetData').onclick=()=>{if(confirm('This permanently deletes the Cashflow data stored in this browser. Export a backup first. Continue?')){localStorage.removeItem(STORAGE);location.reload();}};
+  $('timelineRange').value='90';
+  if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  render();updateApHint();
+}
+loadSeed().then(init).catch(err=>{console.error(err);toast('App could not load. Check your browser storage.');});
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102a35">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Cashflow">
+  <title>Cashflow Command Center</title>
+  <link rel="manifest" href="manifest.webmanifest">\n  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><div class="brand-mark">↗</div><div><div class="eyebrow">PERSONAL FINANCE</div><h1>Cashflow <span>Command</span></h1></div></div>
+      <button class="icon-button" id="backupTop" aria-label="Backup data" title="Backup data">⇩</button>
+    </header>
+
+    <main>
+      <section class="page active" id="page-overview">
+        <div class="welcome-row"><div><p class="eyebrow" id="todayLabel">YOUR MONEY, IN MOTION</p><h2>Overview</h2></div><span class="live-pill"><i></i> Local data</span></div>
+        <div class="balance-card">
+          <div class="balance-top"><span>PROJECTED BALANCE</span><span id="projectionDays">NEXT 30 DAYS</span></div>
+          <div class="balance-value" id="currentBalance">$0.00</div>
+          <div class="balance-foot"><span id="balanceHint">Based on your starting balance and entries</span><span id="lowPoint" class="low-point"></span></div>
+        </div>
+        <div class="metric-grid">
+          <article class="metric"><span class="metric-label">Income coming in</span><strong id="income30">$0</strong><small>Next 30 days</small></article>
+          <article class="metric"><span class="metric-label">Bills & spending</span><strong id="outflow30">$0</strong><small>Next 30 days</small></article>
+          <article class="metric"><span class="metric-label">Next payday</span><strong id="nextPayday">—</strong><small id="paydayAmount">Estimated deposit</small></article>
+          <article class="metric"><span class="metric-label">Lowest projected</span><strong id="lowestBalance">$0</strong><small id="lowestDate">Across projection</small></article>
+        </div>
+        <div class="section-heading"><div><p class="eyebrow">WHAT NEEDS ATTENTION</p><h3>Upcoming activity</h3></div><button class="text-button" data-go="timeline">Full timeline →</button></div>
+        <div class="activity-list" id="upcomingList"></div>
+        <div class="section-heading"><div><p class="eyebrow">YOUR CONTROL PANEL</p><h3>Quick actions</h3></div></div>
+        <div class="quick-grid">
+          <button class="quick-action" data-go="work"><span>＋</span><b>Log a workday</b><small>Hours, instant-pay %, cashout</small></button>
+          <button class="quick-action" data-go="bills"><span>▤</span><b>Add or edit a bill</b><small>Recurring or one-time</small></button>
+          <button class="quick-action" data-go="purchases"><span>◇</span><b>Plan a purchase</b><small>Find a safe buy date</small></button>
+          <button class="quick-action" id="backupAction"><span>⇩</span><b>Back up everything</b><small>Save a copy of your data</small></button>
+        </div>
+      </section>
+
+      <section class="page" id="page-timeline">
+        <div class="page-heading"><p class="eyebrow">THE ROAD AHEAD</p><h2>Timeline</h2><p>Every dollar in date order, with the running balance beside it.</p></div>
+        <div class="toolbar"><label class="field compact"><span>Show</span><select id="timelineRange"><option value="30">Next 30 days</option><option value="0">Next 60 days</option><option value="90" selected>Next 90 days</option><option value="180">Next 6 months</option></select></label><button class="primary small" id="addTransaction">＋ Entry</button></div>
+        <div class="timeline-summary" id="timelineSummary"></div>
+        <div class="timeline-list" id="timelineList"></div>
+      </section>
+
+      <section class="page" id="page-work">
+        <div class="page-heading"><p class="eyebrow">WORK & WEEKLY FORECAST</p><h2>Work & Pay</h2><p>Track gross earnings, your cumulative instant-pay limit, and cashouts. This starter version uses a generic Friday payday estimate.</p></div>
+        <div class="pay-hero"><div><span class="eyebrow">THIS PAYWEEK'S GROSS</span><strong id="weekGross">$0.00</strong></div><div><span class="eyebrow">INSTANT PAY AVAILABLE NOW</span><strong id="apAvailable">$0.00</strong></div></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Log a workday</h3><p>Instant-pay availability is calculated against cumulative Sunday–Saturday gross.</p></div></div>
+          <form id="workForm" class="form-grid">
+            <label class="field"><span>Work date</span><input type="date" id="workDate" required></label>
+            <label class="field"><span>Hours worked</span><input type="number" id="workHours" min="0" max="24" step=".25" value="8"></label>
+            <label class="field"><span>Hourly rate ($)</span><input type="number" id="workRate" min="0" step=".01"></label>
+            <label class="field"><span>Instant-pay percentage</span><div class="input-suffix"><input type="number" id="workApRate" min="0" max="100" step="1" value="0"><b>%</b></div></label>
+            <label class="field"><span>Actual cashout taken ($)</span><input type="number" id="workCashout" min="0" step=".01" placeholder="Exact amount, or leave blank for $0"></label>
+            <label class="field"><span>Notes (optional)</span><input type="text" id="workNotes" placeholder="Shift, PTO, premium…"></label>
+            <div class="form-note full" id="apHint">Enter hours and Instant-pay percentage to see the estimated available amount.</div>
+            <button class="primary full" type="submit">Save workday</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Paycheck assumptions</h3><p>Configure your own estimates for taxes and deductions.</p></div><button class="text-button" id="togglePaySettings">Edit</button></div>
+          <div class="form-note full" role="note"><strong>Important:</strong> This is a configurable planning estimate, not a payroll statement or tax calculation. Enter your own withholding and deduction assumptions before relying on projections.</div>
+          <div id="paySettingsView" class="settings-readout"></div>
+          <form id="paySettingsForm" class="form-grid hidden">
+            <label class="field"><span>New base hourly rate ($)</span><input type="number" step=".01" min="0" id="sRate"></label>
+            <label class="field"><span>Rate effective date</span><input type="date" id="sRateEffectiveDate"></label>
+            <label class="field"><span>Federal withholding (%)</span><input type="number" step=".01" id="sFederal"></label>
+            <label class="field"><span>Social Security (%)</span><input type="number" step=".01" id="sSS"></label>
+            <label class="field"><span>Medicare (%)</span><input type="number" step=".01" id="sMedicare"></label>
+            <label class="field"><span>State income tax (%)</span><input type="number" step=".01" id="sCO"></label>
+            <label class="field"><span>Other payroll deduction (%)</span><input type="number" step=".01" id="sFamli"></label>
+            <label class="field"><span>Benefits / pre-tax ($)</span><input type="number" step=".01" id="sBenefits"></label>
+            <label class="field"><span>401(k) (%)</span><input type="number" step=".01" id="s401k"></label>
+            <label class="field"><span>Garnishment (%)</span><input type="number" step=".01" id="sGarnishment"></label>
+            <label class="field"><span>Protected amount ($)</span><input type="number" step=".01" id="sProtected"></label>
+            <label class="field"><span>Fixed post-tax ($)</span><input type="number" step=".01" id="sFixed"></label>
+            <label class="field"><span>Default instant-pay rate (%)</span><input type="number" step="1" id="sAP"></label>
+            <button class="primary full" type="submit">Save assumptions</button>
+          </form>
+          <div class="pay-estimate" id="payEstimate"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Workday history</h3><p>Tap an entry to edit or remove it.</p></div></div>
+          <div id="workHistory" class="simple-list"></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-bills">
+        <div class="page-heading"><p class="eyebrow">RECURRING + ONE-TIME</p><h2>Bills</h2><p>Move a due date once. The next recurrence follows the new date.</p></div>
+        <div class="bill-stats" id="billStats"></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3 id="billFormTitle">Add a bill</h3><p>Every 30 days is different from the same day each month.</p></div></div>
+          <form id="billForm" class="form-grid">
+            <input type="hidden" id="billId">
+            <label class="field full"><span>Bill name</span><input id="billName" required placeholder="Rent, phone, subscription…"></label>
+            <label class="field"><span>Amount ($)</span><input type="number" id="billAmount" min="0" step=".01" required></label>
+            <label class="field"><span>Frequency</span><select id="billFrequency"><option value="manual">One-time / manual</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="every30">Every 30 days</option><option value="monthly">Monthly (same date)</option></select></label>
+            <label class="field"><span>Next due date</span><input type="date" id="billDue"></label>
+            <label class="field"><span>Category</span><select id="billCategory"><option>Bills</option><option>Housing</option><option>Utilities</option><option>Transportation</option><option>Groceries</option><option>Family</option><option>Subscriptions</option><option>Debt</option><option>Other</option></select></label>
+            <button class="primary full" type="submit">Save bill</button>
+            <button class="text-button full hidden" type="button" id="cancelBillEdit">Cancel edit</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Bill what-if planner</h3><p>Test a delay or one-time double payment before changing your real schedule.</p></div><span class="live-pill">Preview first</span></div>
+          <label class="field"><span>Choose a bill</span><select id="billScenarioSelect"></select></label>
+          <label class="field"><span>Proposed change</span><select id="billScenarioMode"><option value="move">Move the next payment to another date</option><option value="double">Skip one cycle, then pay double next cycle</option></select></label>
+          <label class="field" id="billScenarioDateWrap"><span>New payment date</span><input type="date" id="billScenarioDate"></label>
+          <button class="primary full" id="previewBillScenario" type="button">Preview cashflow impact</button>
+          <div id="billScenarioResult" class="purchase-result hidden"></div>
+          <button class="primary full" id="applyBillScenario" type="button" disabled>Apply this change to my schedule</button>
+          <p class="form-note">A reschedule in this app does not notify the biller or waive late fees. Confirm payment arrangements with the provider separately.</p>
+        </div>
+        <div class="section-heading"><div><p class="eyebrow">YOUR SCHEDULE</p><h3>Active bills</h3></div></div>
+        <div id="billList" class="bill-list"></div>
+      </section>
+
+      <section class="page" id="page-purchases">
+        <div class="page-heading"><p class="eyebrow">WISHLIST, WITH A REALISTIC PLAN</p><h2>Purchases</h2><p>Choose an item and the app finds the earliest date it fits without pushing a later balance below your safety buffer.</p></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Can I afford it?</h3><p>The simulator includes scheduled income, bills, and existing entries.</p></div></div>
+          <label class="field"><span>Choose a wishlist item</span><select id="purchaseSelect"></select></label>
+          <div class="form-grid purchase-inputs">
+            <label class="field"><span>Price to test ($)</span><input type="number" id="purchasePrice" min="0" step=".01"></label>
+            <label class="field"><span>Safety buffer ($)</span><input type="number" id="purchaseBuffer" min="0" step=".01"></label>
+          </div>
+          <button class="primary full" id="simulatePurchase">Find earliest safe date</button>
+          <div id="purchaseResult" class="purchase-result hidden"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Add a wishlist item</h3><p>Or edit one of the five current items from the Budget tab.</p></div></div>
+          <form id="purchaseForm" class="form-grid">
+            <input type="hidden" id="purchaseId">
+            <label class="field full"><span>Item</span><input id="purchaseName" required placeholder="What are you saving for?"></label>
+            <label class="field"><span>Estimated cost ($)</span><input id="purchaseCost" type="number" min="0" step=".01" required></label>
+            <label class="field"><span>Priority / category</span><input id="purchaseCategory" placeholder="Soon, Up next…"></label>
+            <label class="field full"><span>Details</span><textarea id="purchaseDetails" rows="2" placeholder="Notes, links, options…"></textarea></label>
+            <button class="primary full" type="submit">Save wishlist item</button>
+          </form>
+        </div>
+        <div id="purchaseList" class="purchase-list"></div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-heading"><p class="eyebrow">YOUR DATA, YOUR DEVICE</p><h2>Settings & backup</h2><p>Your data is stored locally in this browser. Export backups regularly, especially before changing phones.</p></div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Starting point</h3><p>Change your opening balance or the date it applies to.</p></div></div>
+          <form id="startingForm" class="form-grid">
+            <label class="field"><span>Starting balance ($)</span><input type="number" id="startingBalance" step=".01"></label>
+            <label class="field"><span>Starting date</span><input type="date" id="startingDate"></label>
+            <label class="field"><span>Minimum safety buffer ($)</span><input type="number" id="startingBuffer" min="0" step=".01"></label>
+            <button class="primary full" type="submit">Save starting point</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Backup & restore</h3><p>Export a JSON backup or restore one you saved earlier.</p></div></div>
+          <button class="primary full" id="exportBackup">⇩ Export backup file</button>
+          <label class="secondary-button full">⇧ Restore from backup<input type="file" id="importBackup" accept=".json,application/json" hidden></label>
+          <p class="fine-print">Backups contain your balances, transactions, workdays, bills, purchases, and settings. Local storage is not cloud backup. Keep a copy somewhere safe.</p>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Starter data</h3><p>This public-safe version starts with empty sample data. Add your own transactions, bills, purchases, and pay settings on your device.</p></div></div>
+          <div class="import-summary" id="importSummary"></div>
+        </div>
+        <div class="panel danger-zone">
+          <h3>Reset this app</h3><p>Deletes local app data from this browser. Export a backup first.</p><button class="danger-button" id="resetData">Reset local data</button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-page="overview"><span>⌂</span><small>Home</small></button>
+      <button class="nav-item" data-page="timeline"><span>↗</span><small>Timeline</small></button>
+      <button class="nav-item" data-page="work"><span>◷</span><small>Work & Pay</small></button>
+      <button class="nav-item" data-page="bills"><span>▤</span><small>Bills</small></button>
+      <button class="nav-item" data-page="purchases"><span>◇</span><small>Wishlist</small></button>
+    </nav>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <dialog id="entryDialog">
+    <form method="dialog" id="entryForm">
+      <div class="dialog-head"><h3 id="entryDialogTitle">Add an entry</h3><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
+      <label class="field"><span>Description</span><input id="entryDescription" required></label>
+      <div class="form-grid">
+        <label class="field"><span>Date</span><input type="date" id="entryDate" required></label>
+        <label class="field"><span>Type</span><select id="entryType"><option value="expense">Cash out</option><option value="income">Cash in</option></select></label>
+      </div>
+      <label class="field"><span>Amount ($)</span><input type="number" id="entryAmount" min="0" step=".01" required></label>
+      <button class="primary full" id="saveEntry" value="default">Save entry</button>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>
+{
+  "name": "Cashflow Command Center",
+  "short_name": "Cashflow",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f3f7f6",
+  "theme_color": "#102a35",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
+# Cashflow Command Center
+
+A personal, installable cashflow planning web app. This GitHub-safe starter copy contains no imported personal transactions, bills, wishlist entries, balances, or payroll assumptions.
+
+## Features
+- Overview and 30/60/90/180-day cashflow timeline
+- Transaction and recurring-bill tracking
+- Workday logging with cumulative weekly instant-pay estimates and editable cashouts
+- Configurable paycheck estimates and effective-dated hourly rates
+- Purchase affordability date simulator with a configurable safety buffer
+- Bill what-if planner for moving a payment or skipping one recurring cycle
+- Local browser storage and JSON export/restore backups
+
+## Important setup
+This starter copy uses neutral, zeroed financial settings. Configure your hourly rate, instant-pay percentage, withholding rates, deductions, starting balance, bills, and transactions on your own device before relying on any projection.
+
+Paycheck and tax calculations are planning estimates only. They are not payroll advice, tax advice, or a guarantee of actual deposits. Verify assumptions against your own pay statements and bill agreements.
+
+## Privacy and hosting
+- GitHub Pages sites are publicly accessible. Keep this repository free of personal financial data, backups, account details, and private notes.
+- The included seed data is intentionally empty. Add personal information only after opening the app on your own device.
+- App data is stored in the browser on the device. It is not synced to GitHub or another device.
+- Anyone with access to the unlocked device and browser profile may be able to open the app.
+- Export backups regularly and store them somewhere private. Do not upload personal backups to this public repository.
+
+## Publish with GitHub Pages
+1. Create a public GitHub repository.
+2. Upload the contents of this folder to the repository root (so `index.html` is at the root).
+3. In repository Settings → Pages, choose **Deploy from a branch**, branch `main`, folder `/(root)`, then Save.
+4. Wait for GitHub Pages to publish the site.
+5. Open the published HTTPS address in Safari on iPhone, tap Share → Add to Home Screen.
+
+Service-worker installation requires HTTPS or localhost.
+
+{
+  "transactions": [],
+  "bills": [],
+  "purchases": [],
+  "settings": {},
+  "importedFrom": "Generic starter data",
+  "importedAt": null,
+  "metaVersion": 1
+}
+
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+:root{--ink:#102a35;--muted:#70838a;--teal:#087e83;--teal2:#16a1a0;--mint:#dff5ef;--paper:#f3f7f6;--white:#fff;--line:#e3ece9;--coral:#e77968;--gold:#e9b75e;--shadow:0 10px 30px rgba(16,42,53,.07)}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:'DM Sans',-apple-system,BlinkMacSystemFont,sans-serif;padding-bottom:calc(86px + env(safe-area-inset-bottom))}.app-shell{max-width:760px;margin:auto;min-height:100vh}.topbar{height:76px;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;background:rgba(243,247,246,.94);position:sticky;top:0;z-index:5;backdrop-filter:blur(16px)}.brand{display:flex;align-items:center;gap:11px}.brand-mark{width:40px;height:40px;border-radius:14px;background:var(--ink);color:#a9eee0;display:grid;place-items:center;font-size:26px;font-weight:700}.brand h1{font:800 17px Manrope;margin:1px 0}.brand h1 span{color:var(--teal)}.eyebrow{font-size:9px;letter-spacing:1.5px;font-weight:700;color:#8aa0a2;margin:0 0 6px}.icon-button{width:40px;height:40px;border:1px solid var(--line);border-radius:13px;background:#fff;color:var(--ink);font-size:20px;cursor:pointer}main{padding:8px 18px 24px}.page{display:none;animation:fade .2s ease}.page.active{display:block}@keyframes fade{from{opacity:.5;transform:translateY(4px)}to{opacity:1;transform:none}}.welcome-row{display:flex;align-items:center;justify-content:space-between;margin:10px 2px 16px}.welcome-row h2,.page-heading h2{font:800 29px Manrope;margin:0;letter-spacing:-1px}.live-pill{font-size:10px;font-weight:700;color:#397d71;background:#e1f4ed;padding:8px 11px;border-radius:99px}.live-pill i{display:inline-block;width:6px;height:6px;background:#36a886;border-radius:50%;margin-right:5px}.balance-card{background:linear-gradient(130deg,#102a35,#174b52 72%,#167d79);color:#fff;padding:22px 21px 18px;border-radius:22px;box-shadow:0 14px 28px rgba(13,60,65,.16);position:relative;overflow:hidden}.balance-card:after{content:"";position:absolute;width:180px;height:180px;border:1px solid rgba(255,255,255,.12);border-radius:50%;right:-55px;top:-85px;box-shadow:0 0 0 22px rgba(255,255,255,.025),0 0 0 44px rgba(255,255,255,.025)}.balance-top,.balance-foot{display:flex;justify-content:space-between;gap:10px;position:relative;z-index:1}.balance-top{font-size:9px;letter-spacing:1.4px;color:#b4d3cf;font-weight:700}.balance-value{font:800 clamp(34px,9vw,48px) Manrope;letter-spacing:-2px;margin:12px 0 13px;position:relative;z-index:1}.balance-foot{font-size:10px;color:#b4d3cf}.low-point{color:#ffd5c8;font-weight:700}.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:13px 0 25px}.metric{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 15px;box-shadow:0 4px 12px rgba(16,42,53,.025)}.metric-label{display:block;color:#84969a;font-size:10px;font-weight:600}.metric strong{display:block;font:800 21px Manrope;margin:6px 0 2px;letter-spacing:-.5px}.metric small{font-size:10px;color:#9aabad}.section-heading{display:flex;align-items:end;justify-content:space-between;margin:24px 2px 12px}.section-heading h3,.panel h3{font:800 17px Manrope;margin:0}.text-button{border:0;background:none;color:var(--teal);font-size:11px;font-weight:700;padding:6px;cursor:pointer}.activity-list,.timeline-list,.simple-list,.bill-list,.purchase-list{display:grid;gap:8px}.activity-item,.timeline-item,.simple-item,.bill-item,.purchase-item{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px}.activity-main,.timeline-main,.simple-main,.bill-main,.purchase-main{min-width:0}.activity-main b,.timeline-main b,.simple-main b,.bill-main b,.purchase-main b{font-size:12px;display:block;overflow-wrap:anywhere}.activity-main small,.timeline-main small,.simple-main small,.bill-main small,.purchase-main small{font-size:10px;color:#8b9b9e;display:block;margin-top:3px}.amount{font:700 13px Manrope;white-space:nowrap}.positive{color:#13856e}.negative{color:#d66f5d}.quick-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.quick-action{border:1px solid var(--line);border-radius:15px;background:#fff;padding:13px;text-align:left;display:grid;gap:5px;cursor:pointer;color:var(--ink)}.quick-action>span{color:var(--teal);font-size:21px}.quick-action b{font-size:11px}.quick-action small{font-size:9px;color:#91a0a3}.page-heading{margin:12px 2px 19px}.page-heading h2{margin-bottom:5px}.page-heading>p:last-child{color:#849599;font-size:12px;line-height:1.5;max-width:420px;margin:7px 0 0}.toolbar{display:flex;justify-content:space-between;align-items:end;margin-bottom:12px}.field{display:grid;gap:6px;min-width:0}.field span{font-size:10px;color:#71858a;font-weight:700}.field input,.field select,.field textarea{width:100%;min-width:0;border:1px solid #dfe9e6;background:#fbfdfc;border-radius:11px;padding:11px 12px;font:500 13px 'DM Sans';color:var(--ink);outline:none}.field input:focus,.field select:focus,.field textarea:focus{border-color:#64bcb1;box-shadow:0 0 0 3px rgba(22,161,160,.1)}.field.compact{display:flex;align-items:center;gap:8px}.field.compact span{white-space:nowrap}.field.compact select{padding:9px;max-width:155px}.primary,.secondary-button,.danger-button{border:0;border-radius:12px;padding:13px 16px;font:700 12px 'DM Sans';cursor:pointer;text-align:center}.primary{background:var(--teal);color:#fff;box-shadow:0 5px 12px rgba(8,126,131,.15)}.primary.small{padding:10px 13px}.secondary-button{display:block;background:#edf5f3;color:var(--teal);margin-top:10px}.danger-button{background:#fff0ed;color:#bd5c4c}.full{grid-column:1/-1;width:100%}.panel{background:#fff;border:1px solid var(--line);border-radius:18px;padding:16px;margin:13px 0;box-shadow:0 4px 14px rgba(16,42,53,.025)}.panel-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:12px}.panel-heading p{margin:4px 0 0;color:#91a0a3;font-size:10px;line-height:1.4}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}.form-note{background:#f0f8f6;border-radius:10px;padding:10px;color:#547d78;font-size:10px;line-height:1.45}.input-suffix{display:flex;position:relative}.input-suffix input{padding-right:30px}.input-suffix b{position:absolute;right:12px;top:11px;color:#809397;font-size:12px}.pay-hero{display:grid;grid-template-columns:1fr 1fr;gap:9px;background:#102a35;border-radius:17px;padding:16px;color:#fff;margin-bottom:12px}.pay-hero .eyebrow{color:#9dbfba}.pay-hero strong{font:800 22px Manrope}.settings-readout{display:grid;grid-template-columns:1fr 1fr;gap:8px}.setting-chip{background:#f5f9f8;border-radius:10px;padding:9px}.setting-chip small{display:block;font-size:9px;color:#87999c}.setting-chip b{font-size:12px}.pay-estimate{border-top:1px solid var(--line);margin-top:13px;padding-top:12px;font-size:11px;line-height:1.8;color:#71858a}.pay-estimate strong{color:var(--ink)}.hidden{display:none!important}.timeline-summary,.bill-stats{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 13px}.summary-chip{background:#e9f4f1;color:#47786f;border-radius:10px;padding:8px 10px;font-size:10px}.timeline-item{align-items:flex-start}.timeline-date{min-width:52px;color:#82969a;font-size:10px;font-weight:700}.timeline-running{font:700 11px Manrope;color:#52716f;white-space:nowrap}.bill-item,.purchase-item{align-items:flex-start}.bill-actions,.purchase-actions{display:flex;gap:5px}.mini-button{border:1px solid var(--line);background:#f8fbfa;border-radius:9px;padding:7px 9px;color:#55716f;font-size:10px;font-weight:700;cursor:pointer}.bill-meta{font-size:10px;color:#83969a;margin-top:4px}.purchase-result{margin-top:13px;padding:14px;border-radius:13px;background:#e8f5ef;color:#246b58;font-size:12px;line-height:1.55}.purchase-result.unsafe{background:#fff0ed;color:#a44f42}.fine-print{font-size:10px;line-height:1.5;color:#91a0a3}.import-summary{font-size:11px;line-height:1.8;color:#617b7d}.danger-zone{border-color:#f3d9d3}.danger-zone p{font-size:11px;color:#8c9a9d}.bottom-nav{position:fixed;bottom:0;left:0;right:0;z-index:10;display:flex;justify-content:space-around;background:rgba(255,255,255,.96);border-top:1px solid var(--line);padding:8px 6px calc(8px + env(safe-area-inset-bottom));backdrop-filter:blur(18px)}.nav-item{border:0;background:none;color:#9aa9aa;display:grid;justify-items:center;gap:3px;min-width:54px;cursor:pointer}.nav-item span{font-size:19px;line-height:21px}.nav-item small{font-size:9px;font-weight:700}.nav-item.active{color:var(--teal)}.toast{position:fixed;bottom:calc(86px + env(safe-area-inset-bottom));left:50%;transform:translate(-50%,15px);background:#102a35;color:#fff;border-radius:12px;padding:11px 16px;font-size:11px;opacity:0;pointer-events:none;transition:.2s;z-index:30;max-width:90vw;text-align:center}.toast.show{opacity:1;transform:translate(-50%,0)}dialog{border:0;border-radius:20px;padding:19px;width:min(92vw,420px);box-shadow:0 20px 60px rgba(0,0,0,.2)}dialog::backdrop{background:rgba(9,30,37,.5);backdrop-filter:blur(3px)}dialog form{display:grid;gap:13px}.dialog-head{display:flex;justify-content:space-between;align-items:center}.dialog-head h3{font:800 18px Manrope;margin:0}.dialog-head .icon-button{font-size:22px}.purchase-inputs{margin:12px 0}.empty-state{background:#fff;border:1px dashed #cfdfda;border-radius:14px;padding:18px;text-align:center;color:#8b9b9e;font-size:11px}.timeline-item.past{opacity:.65}.muted{color:#91a0a3}
+@media(min-width:650px){main{padding:12px 28px 35px}.metric-grid{grid-template-columns:repeat(4,1fr)}.quick-grid{grid-template-columns:repeat(4,1fr)}.bottom-nav{left:50%;right:auto;transform:translateX(-50%);width:min(760px,100%);border-left:1px solid var(--line);border-right:1px solid var(--line);border-radius:16px 16px 0 0}.balance-card{padding:26px}.balance-value{font-size:52px}}
+
+const CACHE='cashflow-command-center-github-safe-v1';
+const FILES=['./','./index.html','./styles.css','./app.js','./seed-data.json','./manifest.webmanifest','./icon-180.png','./icon-192.png','./icon-512.png'];
+self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES))));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k))))));
+self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request).then(res=>{const copy=res.clone();caches.open(CACHE).then(c=>c.put(e.request,copy));return res;}).catch(()=>caches.match('./index.html'))));});
