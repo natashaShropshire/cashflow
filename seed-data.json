@@ -2,8 +2,23 @@
   "transactions": [],
   "bills": [],
   "purchases": [],
-  "settings": {},
-  "importedFrom": "Generic starter data",
+  "settings": {
+    "hourlyRate": 0,
+    "anytimePayRate": 0.6,
+    "payrollMode": "quick",
+    "quickDeductionRate": 20,
+    "workState": "CO",
+    "filingStatus": "single",
+    "payFrequency": "weekly",
+    "garnishmentEnabled": false,
+    "garnishmentMode": "percent",
+    "garnishmentRate": 0,
+    "garnishmentProtected": 0,
+    "startingBalance": 0,
+    "startingDate": "",
+    "buffer": 0
+  },
+  "importedFrom": "Blank starter template",
   "importedAt": null,
-  "metaVersion": 1
+  "metaVersion": 3
 }

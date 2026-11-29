@@ -8,7 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Cashflow">
   <title>Cashflow Command Center</title>
-  <link rel="manifest" href="manifest.webmanifest">\n  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -22,21 +23,28 @@
       <section class="page active" id="page-overview">
         <div class="welcome-row"><div><p class="eyebrow" id="todayLabel">YOUR MONEY, IN MOTION</p><h2>Overview</h2></div><span class="live-pill"><i></i> Local data</span></div>
         <div class="balance-card">
-          <div class="balance-top"><span>PROJECTED BALANCE</span><span id="projectionDays">NEXT 30 DAYS</span></div>
+          <div class="balance-top"><span>CURRENT AVAILABLE BALANCE</span><span id="projectionDays">NEXT 30 DAYS</span></div>
           <div class="balance-value" id="currentBalance">$0.00</div>
-          <div class="balance-foot"><span id="balanceHint">Based on your starting balance and entries</span><span id="lowPoint" class="low-point"></span></div>
+          <div class="balance-foot"><span id="balanceHint">Your starting point for the forecast</span><span id="lowPoint" class="low-point"></span></div>
         </div>
+        <div class="forecast-controls panel">
+          <div class="forecast-control-copy"><b>Your forecast</b><small>Choose how far ahead you want to look.</small></div>
+          <label class="field compact"><span>View</span><select id="overviewRange"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="quarter">Calendar quarter</option><option value="365">1 year</option></select></label>
+        </div>
+        <div class="forecast-chart-panel panel"><div class="chart-heading"><div><b>Projected balance</b><small>Daily running balance across your selected window</small></div><span id="forecastStatus" class="status-pill">Not set up</span></div><div id="forecastChart" class="forecast-chart"><div class="empty-state">Add your starting balance and scheduled activity to see your forecast.</div></div><div class="chart-legend"><span><i class="legend-line balance-line"></i>Projected balance</span><span><i class="legend-line comfort-line"></i>Green minimum</span><span><i class="legend-line warning-line"></i>Warning</span><span><i class="legend-line critical-line"></i>Critical</span></div></div>
+        <div id="forecastAlert" class="forecast-alert hidden" role="status"></div>
         <div class="metric-grid">
-          <article class="metric"><span class="metric-label">Income coming in</span><strong id="income30">$0</strong><small>Next 30 days</small></article>
-          <article class="metric"><span class="metric-label">Bills & spending</span><strong id="outflow30">$0</strong><small>Next 30 days</small></article>
-          <article class="metric"><span class="metric-label">Next payday</span><strong id="nextPayday">—</strong><small id="paydayAmount">Estimated deposit</small></article>
-          <article class="metric"><span class="metric-label">Lowest projected</span><strong id="lowestBalance">$0</strong><small id="lowestDate">Across projection</small></article>
+          <article class="metric"><span class="metric-label">Income in view</span><strong id="income30">$0</strong><small id="incomeWindowLabel">Selected period</small></article>
+          <article class="metric"><span class="metric-label">Bills & spending</span><strong id="outflow30">$0</strong><small id="outflowWindowLabel">Selected period</small></article>
+          <article class="metric"><span class="metric-label">Next income</span><strong id="nextPayday">—</strong><small id="paydayAmount">Estimated deposit</small></article>
+          <article class="metric"><span class="metric-label">Lowest projected</span><strong id="lowestBalance">$0</strong><small id="lowestDate">Across selected view</small></article>
         </div>
         <div class="section-heading"><div><p class="eyebrow">WHAT NEEDS ATTENTION</p><h3>Upcoming activity</h3></div><button class="text-button" data-go="timeline">Full timeline →</button></div>
         <div class="activity-list" id="upcomingList"></div>
         <div class="section-heading"><div><p class="eyebrow">YOUR CONTROL PANEL</p><h3>Quick actions</h3></div></div>
         <div class="quick-grid">
-          <button class="quick-action" data-go="work"><span>＋</span><b>Log a workday</b><small>Hours, instant-pay %, cashout</small></button>
+          <button class="quick-action" id="replayTutorial"><span>✦</span><b>App tour</b><small>See how the forecast works</small></button>
+          <button class="quick-action" data-go="work"><span>＋</span><b>Log a workday</b><small>Hours, AP %, cashout</small></button>
           <button class="quick-action" data-go="bills"><span>▤</span><b>Add or edit a bill</b><small>Recurring or one-time</small></button>
           <button class="quick-action" data-go="purchases"><span>◇</span><b>Plan a purchase</b><small>Find a safe buy date</small></button>
           <button class="quick-action" id="backupAction"><span>⇩</span><b>Back up everything</b><small>Save a copy of your data</small></button>
@@ -45,45 +53,77 @@
 
       <section class="page" id="page-timeline">
         <div class="page-heading"><p class="eyebrow">THE ROAD AHEAD</p><h2>Timeline</h2><p>Every dollar in date order, with the running balance beside it.</p></div>
-        <div class="toolbar"><label class="field compact"><span>Show</span><select id="timelineRange"><option value="30">Next 30 days</option><option value="0">Next 60 days</option><option value="90" selected>Next 90 days</option><option value="180">Next 6 months</option></select></label><button class="primary small" id="addTransaction">＋ Entry</button></div>
+        <div class="toolbar"><label class="field compact"><span>Show</span><select id="timelineRange"><option value="7">Next 7 days</option><option value="30">Next 30 days</option><option value="90" selected>Next 90 days</option><option value="quarter">Current calendar quarter</option><option value="365">Next year</option></select></label><button class="primary small" id="addTransaction">＋ Entry</button></div>
         <div class="timeline-summary" id="timelineSummary"></div>
         <div class="timeline-list" id="timelineList"></div>
       </section>
 
       <section class="page" id="page-work">
-        <div class="page-heading"><p class="eyebrow">WORK & WEEKLY FORECAST</p><h2>Work & Pay</h2><p>Track gross earnings, your cumulative instant-pay limit, and cashouts. This starter version uses a generic Friday payday estimate.</p></div>
-        <div class="pay-hero"><div><span class="eyebrow">THIS PAYWEEK'S GROSS</span><strong id="weekGross">$0.00</strong></div><div><span class="eyebrow">INSTANT PAY AVAILABLE NOW</span><strong id="apAvailable">$0.00</strong></div></div>
+        <div class="page-heading"><p class="eyebrow">PAYCHECKS + WEEKLY FORECAST</p><h2>Work & Pay</h2><p>Track earnings, estimate take-home pay, and see how paydays affect your cashflow.</p></div>
+        <div class="pay-hero"><div><span class="eyebrow">THIS PAYWEEK'S GROSS</span><strong id="weekGross">$0.00</strong></div><div><span class="eyebrow">AP AVAILABLE NOW</span><strong id="apAvailable">$0.00</strong></div></div>
         <div class="panel">
-          <div class="panel-heading"><div><h3>Log a workday</h3><p>Instant-pay availability is calculated against cumulative Sunday–Saturday gross.</p></div></div>
+          <div class="panel-heading"><div><h3>Scheduled income</h3><p>Recurring deposits such as salary, benefits, or predictable side income.</p></div></div>
+          <form id="scheduledIncomeForm" class="form-grid">
+            <input type="hidden" id="scheduledIncomeId">
+            <label class="field full"><span>Income source</span><input id="scheduledIncomeName" placeholder="Paycheck, benefits…" required></label>
+            <label class="field"><span>Expected deposit ($)</span><input id="scheduledIncomeAmount" type="number" min="0" step=".01" required></label>
+            <label class="field"><span>Frequency</span><select id="scheduledIncomeFrequency"><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="monthly">Monthly</option><option value="every30">Every 30 days</option></select></label>
+            <label class="field full"><span>Next deposit date</span><input id="scheduledIncomeDate" type="date" required></label>
+            <button class="primary full" type="submit" id="saveScheduledIncome">Save scheduled income</button>
+            <button class="text-button full hidden" type="button" id="cancelScheduledIncome">Cancel edit</button>
+          </form>
+          <div id="scheduledIncomeList" class="simple-list"></div>
+          <p class="form-note">Enter the amount expected to reach your account after deductions. If you use Work & Pay to forecast the same paycheck, don't also add it here or income will be counted twice.</p>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Log a workday</h3><p>AP is calculated against cumulative Sunday–Saturday gross.</p></div></div>
           <form id="workForm" class="form-grid">
             <label class="field"><span>Work date</span><input type="date" id="workDate" required></label>
             <label class="field"><span>Hours worked</span><input type="number" id="workHours" min="0" max="24" step=".25" value="8"></label>
             <label class="field"><span>Hourly rate ($)</span><input type="number" id="workRate" min="0" step=".01"></label>
-            <label class="field"><span>Instant-pay percentage</span><div class="input-suffix"><input type="number" id="workApRate" min="0" max="100" step="1" value="0"><b>%</b></div></label>
+            <label class="field"><span>AP percentage</span><div class="input-suffix"><input type="number" id="workApRate" min="0" max="100" step="1" value="60"><b>%</b></div></label>
             <label class="field"><span>Actual cashout taken ($)</span><input type="number" id="workCashout" min="0" step=".01" placeholder="Exact amount, or leave blank for $0"></label>
             <label class="field"><span>Notes (optional)</span><input type="text" id="workNotes" placeholder="Shift, PTO, premium…"></label>
-            <div class="form-note full" id="apHint">Enter hours and Instant-pay percentage to see the estimated available amount.</div>
+            <div class="form-note full" id="apHint">Enter hours and AP percentage to see the estimated available amount.</div>
             <button class="primary full" type="submit">Save workday</button>
           </form>
         </div>
         <div class="panel">
-          <div class="panel-heading"><div><h3>Paycheck assumptions</h3><p>Configure your own estimates for taxes and deductions.</p></div><button class="text-button" id="togglePaySettings">Edit</button></div>
-          <div class="form-note full" role="note"><strong>Important:</strong> This is a configurable planning estimate, not a payroll statement or tax calculation. Enter your own withholding and deduction assumptions before relying on projections.</div>
+          <div class="panel-heading"><div><h3>Paycheck assumptions</h3><p>Choose a quick estimate or a rules-based estimate for your location.</p></div><button class="text-button" id="togglePaySettings">Edit</button></div>
+          <div class="form-note full" role="note"><strong>Privacy:</strong> Paycheck assumptions are saved only in this browser on this device. The app does not upload them to a server. Local browser storage is not encrypted by the app, so protect your device. Clearing browser data or using another device will remove or not include these settings.</div>
           <div id="paySettingsView" class="settings-readout"></div>
           <form id="paySettingsForm" class="form-grid hidden">
-            <label class="field"><span>New base hourly rate ($)</span><input type="number" step=".01" min="0" id="sRate"></label>
+            <label class="field full"><span>Paycheck estimate method</span><select id="sMode"><option value="quick">Quick Estimate · choose a deduction percentage</option><option value="detailed">Detailed Estimate · calculate federal and supported state rules</option></select></label>
+            <label class="field"><span>Current hourly wage ($)</span><input type="number" step=".01" min="0" id="sRate"></label>
             <label class="field"><span>Rate effective date</span><input type="date" id="sRateEffectiveDate"></label>
-            <label class="field"><span>Federal withholding (%)</span><input type="number" step=".01" id="sFederal"></label>
-            <label class="field"><span>Social Security (%)</span><input type="number" step=".01" id="sSS"></label>
-            <label class="field"><span>Medicare (%)</span><input type="number" step=".01" id="sMedicare"></label>
-            <label class="field"><span>State income tax (%)</span><input type="number" step=".01" id="sCO"></label>
-            <label class="field"><span>Other payroll deduction (%)</span><input type="number" step=".01" id="sFamli"></label>
-            <label class="field"><span>Benefits / pre-tax ($)</span><input type="number" step=".01" id="sBenefits"></label>
-            <label class="field"><span>401(k) (%)</span><input type="number" step=".01" id="s401k"></label>
-            <label class="field"><span>Garnishment (%)</span><input type="number" step=".01" id="sGarnishment"></label>
-            <label class="field"><span>Protected amount ($)</span><input type="number" step=".01" id="sProtected"></label>
-            <label class="field"><span>Fixed post-tax ($)</span><input type="number" step=".01" id="sFixed"></label>
-            <label class="field"><span>Default instant-pay rate (%)</span><input type="number" step="1" id="sAP"></label>
+            <label class="field"><span>Next hourly rate ($), optional</span><input type="number" step=".01" min="0" id="sNextRate" placeholder="No scheduled change"></label>
+            <label class="field"><span>Next rate effective date</span><input type="date" id="sNextRateDate"></label>
+            <label class="field"><span>Default AP rate (%)</span><input type="number" step="1" min="0" max="100" id="sAP"></label>
+            <div class="form-note full" id="quickTaxFields"><strong>Quick Estimate</strong><p>Choose the percentage of gross pay to set aside for estimated taxes and standard payroll withholding. It is an estimate, not a tax calculation.</p><label class="field"><span>Estimated withholding (%)</span><input type="number" step=".1" min="0" max="100" id="sQuickRate" placeholder="e.g. 20"></label></div>
+            <div class="full" id="detailedTaxFields">
+              <div class="form-note"><strong>Detailed Estimate · 2026 rules</strong><p>Federal withholding uses the 2026 IRS percentage method. Colorado has a supported state calculation. Other state income-tax rules are not yet fully implemented; we will never silently substitute a guessed rate.</p></div>
+              <div class="form-grid tax-grid">
+                <label class="field"><span>State where you work</span><select id="sState"></select></label>
+                <label class="field"><span>Federal filing status</span><select id="sFiling"><option value="single">Single / Married filing separately</option><option value="married">Married filing jointly</option><option value="hoh">Head of household</option></select></label>
+                <label class="field"><span>Pay frequency</span><input id="sFrequencyDisplay" value="Weekly forecast" readonly></label>
+                <label class="field"><span>W-4 Step 2: multiple jobs?</span><select id="sW4Step2"><option value="no">No</option><option value="yes">Yes</option></select></label>
+                <label class="field"><span>W-4 Step 3 · annual credits ($)</span><input type="number" min="0" step="1" id="sW4Step3" value="0"></label>
+                <label class="field"><span>W-4 Step 4(a) · other income ($/year)</span><input type="number" min="0" step="1" id="sW4Step4a" value="0"></label>
+                <label class="field"><span>W-4 Step 4(b) · deductions ($/year)</span><input type="number" min="0" step="1" id="sW4Step4b" value="0"></label>
+                <label class="field"><span>W-4 Step 4(c) · extra withholding ($/paycheck)</span><input type="number" min="0" step=".01" id="sW4Step4c" value="0"></label>
+                <label class="field"><span>FICA-exempt benefits ($/payweek)</span><input type="number" min="0" step=".01" id="sBenefits"></label>
+                <label class="field"><span>Retirement contribution (%)</span><input type="number" min="0" max="100" step=".01" id="s401k"></label>
+                <label class="field"><span>State payroll program contributions (%)</span><input type="number" min="0" max="100" step=".01" id="sStateProgramRate" placeholder="CO auto: 0.44% for 2026; otherwise enter if applicable"></label>
+                <label class="field"><span>Local income tax (%)</span><input type="number" min="0" max="100" step=".01" id="sLocalRate" placeholder="If applicable"></label>
+                <label class="field full hidden" id="stateFallbackWrap"><span>Estimated state income tax withholding (%)</span><input type="number" min="0" max="100" step=".01" id="sStateRate" placeholder="Enter a rate from your state's official guidance"></label>
+                <label class="field hidden" id="coAllowanceWrap"><span>Colorado DR 0004 Line 2 annual allowance ($)</span><input type="number" min="0" step="1" id="sCoAllowance" placeholder="Default based on filing status"></label>
+                <label class="field hidden" id="coExtraWrap"><span>Colorado extra withholding ($/payweek)</span><input type="number" min="0" step=".01" id="sCoExtra" value="0"></label>
+                <label class="field full"><span>Year-to-date Social Security wages ($, optional)</span><input type="number" min="0" step=".01" id="sYtdSS" placeholder="Prior wages with this employer"></label>
+                <label class="field full"><span>Year-to-date Medicare wages ($, optional)</span><input type="number" min="0" step=".01" id="sYtdMedicare" placeholder="Prior wages with this employer"></label>
+              </div>
+            </div>
+            <div class="form-note full"><strong>Optional garnishment</strong><p>Enter the amount or percentage actually withheld under the user's order. Garnishment limits vary by order type and jurisdiction, so this setting does not determine legal eligibility or maximums.</p><label class="check-line"><input type="checkbox" id="sGarnishmentEnabled"> Include a garnishment</label><div class="form-grid" id="garnishmentFields"><label class="field"><span>Calculation type</span><select id="sGarnishmentMode"><option value="percent">Percentage of disposable pay</option><option value="fixed">Fixed amount per paycheck</option></select></label><label class="field"><span>Rate (%) or amount ($)</span><input type="number" min="0" step=".01" id="sGarnishmentValue"></label><label class="field full"><span>Protected disposable amount ($), if specified by your order</span><input type="number" min="0" step=".01" id="sProtected"></label></div></div>
+            <label class="field"><span>Other fixed post-tax deductions ($/payweek)</span><input type="number" min="0" step=".01" id="sFixed"></label>
             <button class="primary full" type="submit">Save assumptions</button>
           </form>
           <div class="pay-estimate" id="payEstimate"></div>
@@ -106,6 +146,7 @@
             <label class="field"><span>Frequency</span><select id="billFrequency"><option value="manual">One-time / manual</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="every30">Every 30 days</option><option value="monthly">Monthly (same date)</option></select></label>
             <label class="field"><span>Next due date</span><input type="date" id="billDue"></label>
             <label class="field"><span>Category</span><select id="billCategory"><option>Bills</option><option>Housing</option><option>Utilities</option><option>Transportation</option><option>Groceries</option><option>Family</option><option>Subscriptions</option><option>Debt</option><option>Other</option></select></label>
+            <label class="field"><span>Priority</span><select id="billPriority"><option value="essential">Essential</option><option value="adjustable">Adjustable</option><option value="optional">Optional</option></select></label>
             <button class="primary full" type="submit">Save bill</button>
             <button class="text-button full hidden" type="button" id="cancelBillEdit">Cancel edit</button>
           </form>
@@ -154,11 +195,35 @@
       <section class="page" id="page-settings">
         <div class="page-heading"><p class="eyebrow">YOUR DATA, YOUR DEVICE</p><h2>Settings & backup</h2><p>Your data is stored locally in this browser. Export backups regularly, especially before changing phones.</p></div>
         <div class="panel">
+          <div class="panel-heading"><div><h3>Your balance comfort zone</h3><p>You decide what feels comfortable, concerning, and critical.</p></div></div>
+          <form id="comfortForm" class="form-grid">
+            <label class="field"><span>Green · comfortable at or above ($)</span><input type="number" id="greenThreshold" step=".01"></label>
+            <label class="field"><span>Warning · alert below ($)</span><input type="number" id="warningThreshold" step=".01"></label>
+            <label class="field"><span>Critical · urgent below ($)</span><input type="number" id="criticalThreshold" step=".01"></label>
+            <p class="form-note full">Set thresholds that reflect your own situation. Negative thresholds are allowed. These are cash-flow comfort indicators, not bank overdraft guarantees. The app distinguishes your forecast from any actual bank balance.</p>
+            <button class="primary full" type="submit">Save comfort zone</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Forecast preferences</h3><p>Choose the default window shown on your home screen.</p></div></div>
+          <form id="forecastSettingsForm" class="form-grid">
+            <label class="field full"><span>Default forecast window</span><select id="defaultForecastRange"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="quarter">Current calendar quarter</option><option value="365">1 year</option></select></label>
+            <p class="form-note full">You can still switch windows from the dashboard at any time. A shorter dashboard view does not stop the app from identifying a later shortfall when you choose a longer view.</p>
+            <button class="primary full" type="submit">Save forecast preference</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h3>Learn & setup guide</h3><p>Revisit the introduction or continue organizing your cash flow.</p></div></div>
+          <button class="primary full" id="continueSetupWizard" type="button">Start / continue guided setup</button><button class="secondary-button full" id="replayTutorialSettings" type="button">Replay the introduction and example</button>
+          <div class="setup-links"><button class="mini-button" data-go="work">Income & pay</button><button class="mini-button" data-go="bills">Bills & expenses</button><button class="mini-button" data-go="overview">View forecast</button></div>
+        </div>
+        <div class="panel">
           <div class="panel-heading"><div><h3>Starting point</h3><p>Change your opening balance or the date it applies to.</p></div></div>
           <form id="startingForm" class="form-grid">
             <label class="field"><span>Starting balance ($)</span><input type="number" id="startingBalance" step=".01"></label>
             <label class="field"><span>Starting date</span><input type="date" id="startingDate"></label>
             <label class="field"><span>Minimum safety buffer ($)</span><input type="number" id="startingBuffer" min="0" step=".01"></label>
+            <p class="form-note full">For this version, enter the combined available cash you want included in the forecast. Separate account-by-account balances are a planned expansion, not part of this update.</p>
             <button class="primary full" type="submit">Save starting point</button>
           </form>
         </div>
@@ -169,7 +234,7 @@
           <p class="fine-print">Backups contain your balances, transactions, workdays, bills, purchases, and settings. Local storage is not cloud backup. Keep a copy somewhere safe.</p>
         </div>
         <div class="panel">
-          <div class="panel-heading"><div><h3>Starter data</h3><p>This public-safe version starts with empty sample data. Add your own transactions, bills, purchases, and pay settings on your device.</p></div></div>
+          <div class="panel-heading"><div><h3>Local data status</h3><p>Your information is stored in this browser on this device.</p></div></div>
           <div class="import-summary" id="importSummary"></div>
         </div>
         <div class="panel danger-zone">
@@ -184,8 +249,33 @@
       <button class="nav-item" data-page="work"><span>◷</span><small>Work & Pay</small></button>
       <button class="nav-item" data-page="bills"><span>▤</span><small>Bills</small></button>
       <button class="nav-item" data-page="purchases"><span>◇</span><small>Wishlist</small></button>
+      <button class="nav-item" data-page="settings"><span>⚙</span><small>Settings</small></button>
     </nav>
   </div>
+  <dialog id="welcomeDialog" class="welcome-dialog">
+    <div class="welcome-dialog-inner">
+      <div class="dialog-head"><span class="eyebrow">WELCOME TO CASHFLOW COMMAND CENTER</span><button class="icon-button" id="closeWelcome" aria-label="Close introduction">×</button></div>
+      <div class="welcome-hero"><div class="welcome-symbol">↗</div><p class="eyebrow">SEE WHAT'S COMING</p><h2>Know where your money is headed.</h2><p>Cashflow turns your starting balance, income, bills, and spending into a day-by-day picture of your future balance. The goal is to spot tight spots early, explore options, and make a plan that works for you.</p></div>
+      <div class="demo-card">
+        <div class="demo-card-heading"><div><b>Try a fictional example</b><small>Alex starts with $1,200 and has income and bills scheduled.</small></div><span class="demo-tag">INTERACTIVE</span></div>
+        <div class="demo-kpis"><div><small>Starting balance</small><b>$1,200</b></div><div><small id="demoLowestLabel">Lowest before change</small><b class="demo-negative" id="demoLowest">-$160</b></div></div>
+        <div class="demo-bars" id="demoBars" aria-label="Illustrative projected balance chart"><div style="height:88%"><span>$1,200</span><i></i><small>Today</small></div><div style="height:62%"><span>$800</span><i></i><small>5th</small></div><div style="height:37%"><span>$450</span><i></i><small>10th</small></div><div style="height:19%"><span>$190</span><i></i><small>15th</small></div><div class="negative-bar" style="height:8%"><span>-$160</span><i></i><small>20th</small></div><div style="height:91%"><span>$1,260</span><i></i><small>Payday</small></div></div>
+        <div class="demo-explanation" id="demoExplanation">The forecast spots a shortfall before it happens. Alex can explore moving a bill, adjusting spending, or another realistic option.</div>
+        <button class="secondary-button full" id="demoTryChange" type="button">Try moving a bill in this example</button>
+      </div>
+      <div class="welcome-steps"><b>When you're ready, we'll build your forecast in a few steps:</b><ol><li>Add your income and pay schedule.</li><li>Choose the cash balance you want to include in your forecast.</li><li>Confirm recurring bills and other spending.</li><li>Review your projected cash balance and explore solutions.</li></ol><small>You can pause, skip the guide, and return to guided setup from Settings whenever you want.</small></div>
+      <div class="welcome-actions"><button class="text-button" id="skipWelcome" type="button">I'll do it myself</button><button class="primary" id="startGuidedSetup" type="button">Start guided setup →</button></div>
+    </div>
+  </dialog>
+  <dialog id="setupWizard" class="setup-wizard-dialog">
+    <div class="setup-wizard-inner">
+      <div class="wizard-top"><div><p class="eyebrow">BUILD YOUR FINANCIAL PICTURE</p><h2 id="wizardTitle">Let's set up your cash flow</h2></div><button class="icon-button" id="wizardClose" aria-label="Close setup">×</button></div>
+      <div class="wizard-progress"><div id="wizardProgressBar"></div></div><div class="wizard-progress-label"><span id="wizardStepLabel">Step 1 of 5</span><span id="wizardStepTime">About 10 minutes</span></div>
+      <div id="wizardContent"></div>
+      <div class="wizard-footer"><button class="text-button" id="wizardBack" type="button">← Back</button><button class="primary" id="wizardNext" type="button">Continue →</button></div>
+      <button class="wizard-save-exit" id="wizardSaveExit" type="button">Save and finish later</button>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status"></div>
   <dialog id="entryDialog">
     <form method="dialog" id="entryForm">

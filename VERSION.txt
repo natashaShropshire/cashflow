@@ -1,0 +1,12 @@
+Cashflow Command Center
+Version: 8
+Release date: 2026-11-28
+
+Highlights:
+- Guided financial setup wizard with saved progress and resume controls
+- Recurring income sources with weekly, biweekly, monthly, and every-30-days schedules
+- Recurring bill review with essential, adjustable, and optional classifications
+- Optional weekly everyday-spending estimate
+- Combined starting-balance launch step and forecast handoff
+- Scheduled income management in Work & Pay
+- Existing local storage and backup/restore behavior retained
