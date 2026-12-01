@@ -35,7 +35,7 @@
         <div id="forecastAlert" class="forecast-alert hidden" role="status"></div>
         <div class="metric-grid">
           <article class="metric"><span class="metric-label">Income in view</span><strong id="income30">$0</strong><small id="incomeWindowLabel">Selected period</small></article>
-          <article class="metric"><span class="metric-label">Bills & spending</span><strong id="outflow30">$0</strong><small id="outflowWindowLabel">Selected period</small></article>
+          <article class="metric"><span class="metric-label">Expenses & spending</span><strong id="outflow30">$0</strong><small id="outflowWindowLabel">Selected period</small></article>
           <article class="metric"><span class="metric-label">Next income</span><strong id="nextPayday">—</strong><small id="paydayAmount">Estimated deposit</small></article>
           <article class="metric"><span class="metric-label">Lowest projected</span><strong id="lowestBalance">$0</strong><small id="lowestDate">Across selected view</small></article>
         </div>
@@ -45,7 +45,7 @@
         <div class="quick-grid">
           <button class="quick-action" id="replayTutorial"><span>✦</span><b>App tour</b><small>See how the forecast works</small></button>
           <button class="quick-action" data-go="work"><span>＋</span><b>Log a workday</b><small>Hours, AP %, cashout</small></button>
-          <button class="quick-action" data-go="bills"><span>▤</span><b>Add or edit a bill</b><small>Recurring or one-time</small></button>
+          <button class="quick-action" data-go="bills"><span>▤</span><b>Add or edit expenses</b><small>Recurring or one-time</small></button>
           <button class="quick-action" data-go="purchases"><span>◇</span><b>Plan a purchase</b><small>Find a safe buy date</small></button>
           <button class="quick-action" id="backupAction"><span>⇩</span><b>Back up everything</b><small>Save a copy of your data</small></button>
         </div>
@@ -135,41 +135,53 @@
       </section>
 
       <section class="page" id="page-bills">
-        <div class="page-heading"><p class="eyebrow">RECURRING + ONE-TIME</p><h2>Bills</h2><p>Move a due date once. The next recurrence follows the new date.</p></div>
+        <div class="page-heading"><p class="eyebrow">RECURRING + ONE-TIME</p><h2>Expenses</h2><p>Move a due date once. The next recurrence follows the new date.</p></div>
         <div class="bill-stats" id="billStats"></div>
         <div class="panel">
-          <div class="panel-heading"><div><h3 id="billFormTitle">Add a bill</h3><p>Every 30 days is different from the same day each month.</p></div></div>
+          <div class="panel-heading"><div><h3 id="billFormTitle">Add an expense</h3><p>Every 30 days is different from the same day each month.</p></div></div>
           <form id="billForm" class="form-grid">
             <input type="hidden" id="billId">
-            <label class="field full"><span>Bill name</span><input id="billName" required placeholder="Rent, phone, subscription…"></label>
-            <label class="field"><span>Amount ($)</span><input type="number" id="billAmount" min="0" step=".01" required></label>
+            <label class="field full"><span>Expense name</span><input id="billName" list="expenseSuggestions" required placeholder="Rent, phone, subscription…"><datalist id="expenseSuggestions"><option value="Rent / mortgage"><option value="Electricity"><option value="Water"><option value="Gas"><option value="Trash"><option value="Internet"><option value="Phone"><option value="Insurance"><option value="Car payment"><option value="Childcare"><option value="Subscriptions"><option value="Credit card payment"></datalist></label>
+            
             <label class="field"><span>Frequency</span><select id="billFrequency"><option value="manual">One-time / manual</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="every30">Every 30 days</option><option value="monthly">Monthly (same date)</option></select></label>
             <label class="field"><span>Next due date</span><input type="date" id="billDue"></label>
-            <label class="field"><span>Category</span><select id="billCategory"><option>Bills</option><option>Housing</option><option>Utilities</option><option>Transportation</option><option>Groceries</option><option>Family</option><option>Subscriptions</option><option>Debt</option><option>Other</option></select></label>
-            <label class="field"><span>Priority</span><select id="billPriority"><option value="essential">Essential</option><option value="adjustable">Adjustable</option><option value="optional">Optional</option></select></label>
-            <button class="primary full" type="submit">Save bill</button>
+            <label class="field"><span>Amount ($)</span><input type="number" id="billAmount" min="0" step=".01" placeholder="Leave blank if unknown"></label>
+            <label class="check-line full"><input type="checkbox" id="billAmountUnknown"> I don't know the amount yet (placeholder)</label>
+            <label class="field"><span>When should this expense end?</span><select id="billEndMode"><option value="never">No end date</option><option value="date">End on a specific date</option><option value="count">After a number of payments</option></select></label>
+            <label class="field hidden" id="billEndDateWrap"><span>End date</span><input type="date" id="billEndDate"></label>
+            <label class="field hidden" id="billEndCountWrap"><span>Number of payments</span><input type="number" min="1" step="1" id="billEndCount" placeholder="e.g. 12"></label>
+            <label class="field"><span>Priority</span><select id="billPriority"><option value="essential">Essential</option><option value="adjustable_amount">Adjustable amount</option><option value="adjustable_date">Adjustable date</option><option value="optional">Optional</option></select></label>
+            <button class="primary full" type="submit">Save expense</button>
             <button class="text-button full hidden" type="button" id="cancelBillEdit">Cancel edit</button>
           </form>
         </div>
 
         <div class="panel">
-          <div class="panel-heading"><div><h3>Bill what-if planner</h3><p>Test a delay or one-time double payment before changing your real schedule.</p></div><span class="live-pill">Preview first</span></div>
-          <label class="field"><span>Choose a bill</span><select id="billScenarioSelect"></select></label>
-          <label class="field"><span>Proposed change</span><select id="billScenarioMode"><option value="move">Move the next payment to another date</option><option value="double">Skip one cycle, then pay double next cycle</option></select></label>
+          <div class="panel-heading"><div><h3>Expense what-if planner</h3><p>Test a delay or one-time double payment before changing your real schedule.</p></div><span class="live-pill">Preview first</span></div>
+          <label class="field"><span>Choose an expense</span><select id="billScenarioSelect"></select></label>
+          <label class="field"><span>Proposed change</span><select id="billScenarioMode"><option value="move">Move the next payment to another date</option><option value="double">Skip one cycle, then pay double next cycle</option><option value="split">Split the next payment into multiple payments</option></select></label>
+          <div id="billScenarioSplitWrap" class="hidden">
+            <p class="form-note">Choose the amount and date for each part. The remaining amount is calculated automatically.</p>
+            <div class="form-grid">
+              <label class="field"><span>First payment ($)</span><input type="number" min="0" step=".01" id="billSplitAmount" placeholder="e.g. 40"></label>
+              <label class="field"><span>First payment date</span><input type="date" id="billSplitDate"></label>
+              <label class="field"><span>Remaining payment date</span><input type="date" id="billSplitRemainderDate"></label>
+            </div>
+          </div>
           <label class="field" id="billScenarioDateWrap"><span>New payment date</span><input type="date" id="billScenarioDate"></label>
-          <button class="primary full" id="previewBillScenario" type="button">Preview cashflow impact</button>
+          <div class="scenario-actions"><button class="primary" id="previewBillScenario" type="button">Preview cashflow</button><button class="secondary-button" id="applyBillScenario" type="button" disabled>Apply change</button></div>
           <div id="billScenarioResult" class="purchase-result hidden"></div>
-          <button class="primary full" id="applyBillScenario" type="button" disabled>Apply this change to my schedule</button>
-          <p class="form-note">A reschedule in this app does not notify the biller or waive late fees. Confirm payment arrangements with the provider separately.</p>
+
+          <p class="form-note">A reschedule in this app does not notify the provider or waive late fees. Confirm payment arrangements with the provider separately.</p>
         </div>
-        <div class="section-heading"><div><p class="eyebrow">YOUR SCHEDULE</p><h3>Active bills</h3></div></div>
+        <div class="section-heading"><div><p class="eyebrow">YOUR SCHEDULE</p><h3>Active expenses</h3></div></div>
         <div id="billList" class="bill-list"></div>
       </section>
 
       <section class="page" id="page-purchases">
         <div class="page-heading"><p class="eyebrow">WISHLIST, WITH A REALISTIC PLAN</p><h2>Purchases</h2><p>Choose an item and the app finds the earliest date it fits without pushing a later balance below your safety buffer.</p></div>
         <div class="panel">
-          <div class="panel-heading"><div><h3>Can I afford it?</h3><p>The simulator includes scheduled income, bills, and existing entries.</p></div></div>
+          <div class="panel-heading"><div><h3>Can I afford it?</h3><p>The simulator includes scheduled income, expenses, and existing entries.</p></div></div>
           <label class="field"><span>Choose a wishlist item</span><select id="purchaseSelect"></select></label>
           <div class="form-grid purchase-inputs">
             <label class="field"><span>Price to test ($)</span><input type="number" id="purchasePrice" min="0" step=".01"></label>
@@ -215,7 +227,7 @@
         <div class="panel">
           <div class="panel-heading"><div><h3>Learn & setup guide</h3><p>Revisit the introduction or continue organizing your cash flow.</p></div></div>
           <button class="primary full" id="continueSetupWizard" type="button">Start / continue guided setup</button><button class="secondary-button full" id="replayTutorialSettings" type="button">Replay the introduction and example</button>
-          <div class="setup-links"><button class="mini-button" data-go="work">Income & pay</button><button class="mini-button" data-go="bills">Bills & expenses</button><button class="mini-button" data-go="overview">View forecast</button></div>
+          <div class="setup-links"><button class="mini-button" data-go="work">Income & pay</button><button class="mini-button" data-go="bills">Expenses & expenses</button><button class="mini-button" data-go="overview">View forecast</button></div>
         </div>
         <div class="panel">
           <div class="panel-heading"><div><h3>Starting point</h3><p>Change your opening balance or the date it applies to.</p></div></div>
@@ -231,7 +243,7 @@
           <div class="panel-heading"><div><h3>Backup & restore</h3><p>Export a JSON backup or restore one you saved earlier.</p></div></div>
           <button class="primary full" id="exportBackup">⇩ Export backup file</button>
           <label class="secondary-button full">⇧ Restore from backup<input type="file" id="importBackup" accept=".json,application/json" hidden></label>
-          <p class="fine-print">Backups contain your balances, transactions, workdays, bills, purchases, and settings. Local storage is not cloud backup. Keep a copy somewhere safe.</p>
+          <p class="fine-print">Backups contain your balances, transactions, workdays, expenses, purchases, and settings. Local storage is not cloud backup. Keep a copy somewhere safe.</p>
         </div>
         <div class="panel">
           <div class="panel-heading"><div><h3>Local data status</h3><p>Your information is stored in this browser on this device.</p></div></div>
@@ -247,7 +259,7 @@
       <button class="nav-item active" data-page="overview"><span>⌂</span><small>Home</small></button>
       <button class="nav-item" data-page="timeline"><span>↗</span><small>Timeline</small></button>
       <button class="nav-item" data-page="work"><span>◷</span><small>Work & Pay</small></button>
-      <button class="nav-item" data-page="bills"><span>▤</span><small>Bills</small></button>
+      <button class="nav-item" data-page="bills"><span>▤</span><small>Expenses</small></button>
       <button class="nav-item" data-page="purchases"><span>◇</span><small>Wishlist</small></button>
       <button class="nav-item" data-page="settings"><span>⚙</span><small>Settings</small></button>
     </nav>
@@ -255,15 +267,15 @@
   <dialog id="welcomeDialog" class="welcome-dialog">
     <div class="welcome-dialog-inner">
       <div class="dialog-head"><span class="eyebrow">WELCOME TO CASHFLOW COMMAND CENTER</span><button class="icon-button" id="closeWelcome" aria-label="Close introduction">×</button></div>
-      <div class="welcome-hero"><div class="welcome-symbol">↗</div><p class="eyebrow">SEE WHAT'S COMING</p><h2>Know where your money is headed.</h2><p>Cashflow turns your starting balance, income, bills, and spending into a day-by-day picture of your future balance. The goal is to spot tight spots early, explore options, and make a plan that works for you.</p></div>
+      <div class="welcome-hero"><div class="welcome-symbol">↗</div><p class="eyebrow">SEE WHAT'S COMING</p><h2>Know where your money is headed.</h2><p>Cashflow turns your starting balance, income, expenses, and spending into a day-by-day picture of your future balance. The goal is to spot tight spots early, explore options, and make a plan that works for you.</p></div>
       <div class="demo-card">
-        <div class="demo-card-heading"><div><b>Try a fictional example</b><small>Alex starts with $1,200 and has income and bills scheduled.</small></div><span class="demo-tag">INTERACTIVE</span></div>
+        <div class="demo-card-heading"><div><b>Try a fictional example</b><small>Alex starts with $1,200 and has income and expenses scheduled.</small></div><span class="demo-tag">INTERACTIVE</span></div>
         <div class="demo-kpis"><div><small>Starting balance</small><b>$1,200</b></div><div><small id="demoLowestLabel">Lowest before change</small><b class="demo-negative" id="demoLowest">-$160</b></div></div>
         <div class="demo-bars" id="demoBars" aria-label="Illustrative projected balance chart"><div style="height:88%"><span>$1,200</span><i></i><small>Today</small></div><div style="height:62%"><span>$800</span><i></i><small>5th</small></div><div style="height:37%"><span>$450</span><i></i><small>10th</small></div><div style="height:19%"><span>$190</span><i></i><small>15th</small></div><div class="negative-bar" style="height:8%"><span>-$160</span><i></i><small>20th</small></div><div style="height:91%"><span>$1,260</span><i></i><small>Payday</small></div></div>
-        <div class="demo-explanation" id="demoExplanation">The forecast spots a shortfall before it happens. Alex can explore moving a bill, adjusting spending, or another realistic option.</div>
-        <button class="secondary-button full" id="demoTryChange" type="button">Try moving a bill in this example</button>
+        <div class="demo-explanation" id="demoExplanation">The forecast spots a shortfall before it happens. Alex can explore moving a expense, adjusting spending, or another realistic option.</div>
+        <button class="secondary-button full" id="demoTryChange" type="button">Try moving a expense in this example</button>
       </div>
-      <div class="welcome-steps"><b>When you're ready, we'll build your forecast in a few steps:</b><ol><li>Add your income and pay schedule.</li><li>Choose the cash balance you want to include in your forecast.</li><li>Confirm recurring bills and other spending.</li><li>Review your projected cash balance and explore solutions.</li></ol><small>You can pause, skip the guide, and return to guided setup from Settings whenever you want.</small></div>
+      <div class="welcome-steps"><b>When you're ready, we'll build your forecast in a few steps:</b><ol><li>Add your income and pay schedule.</li><li>Choose the cash balance you want to include in your forecast.</li><li>Confirm recurring expenses and other spending.</li><li>Review your projected cash balance and explore solutions.</li></ol><small>You can pause, skip the guide, and return to guided setup from Settings whenever you want.</small></div>
       <div class="welcome-actions"><button class="text-button" id="skipWelcome" type="button">I'll do it myself</button><button class="primary" id="startGuidedSetup" type="button">Start guided setup →</button></div>
     </div>
   </dialog>

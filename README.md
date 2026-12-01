@@ -56,3 +56,25 @@ Serve this folder over localhost (for example with Python's `http.server`) and o
 
 ## Testing notes
 This release has been checked for JavaScript syntax, required DOM ID references, and archive integrity. The guided setup stores recurring income and bills locally and adds a weekly everyday-spending estimate when selected. It has not yet received a full cross-browser or iPhone Safari acceptance test. The new introductory demo uses fictional example data only. The app currently forecasts one combined starting balance; separate multi-account balances and account-to-account transfers are not yet implemented.
+
+
+## Version 9 changes
+- Uses the GitHub Safe v1 blank starter-data baseline.
+- Adds expense end conditions (never, date, payment count), adjustable amount/date tags, and unknown-amount placeholders.
+- Adds split-payment what-if scenarios, compact preview/apply controls, and interactive chart point details.
+- UI terminology is updated from Bills to Expenses.
+- Starting balance of $0 is supported in guided setup.
+
+## Version 9
+
+Version 9 adds:
+- Recurring expense end rules: no end date, a specific end date, or a fixed number of scheduled payments.
+- Expense classifications for Essential, Adjustable amount, Adjustable date, and Optional.
+- Placeholder expenses when the amount is not yet known, plus suggested expense names such as utilities, phone, internet, insurance, rent, and car payments.
+- Split-payment what-if scenarios. The user chooses the first payment amount and both payment dates; the remaining amount is calculated automatically. Preview is separate from applying the scenario.
+- Smaller side-by-side preview/apply controls.
+- Interactive forecast chart details. Tapping or clicking along the chart reveals the nearest daily date and exact projected balance.
+- A zero starting balance is accepted in guided setup.
+- Expense terminology replaces Bills in the user-facing navigation and forms.
+
+The v9 starter data is blank and generic, using the clean GitHub Safe v1 seed template. Existing local browser data is stored separately and is not replaced by the blank starter file when an existing local profile is already present.

@@ -1,12 +1,13 @@
 Cashflow Command Center
-Version: 8
-Release date: 2026-11-28
+Version: 9
+Release date: 2026-11-30
 
 Highlights:
-- Guided financial setup wizard with saved progress and resume controls
-- Recurring income sources with weekly, biweekly, monthly, and every-30-days schedules
-- Recurring bill review with essential, adjustable, and optional classifications
-- Optional weekly everyday-spending estimate
-- Combined starting-balance launch step and forecast handoff
-- Scheduled income management in Work & Pay
-- Existing local storage and backup/restore behavior retained
+- Recurring expenses can end with no end date, on a selected date, or after a chosen number of payments
+- Expense flexibility tags: Adjustable amount and Adjustable date
+- Unknown-amount expense placeholders and suggested expense names
+- Guided setup accepts a $0 starting balance and carries entered income/expense data into the forecast
+- Expense what-if planner supports split payments across custom dates and amounts
+- Preview and apply actions are compact side-by-side buttons
+- Forecast graph supports tapping/clicking anywhere to reveal the exact date and projected balance
+- Blank, generic starter data based on the GitHub Safe v1 template

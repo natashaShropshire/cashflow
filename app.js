@@ -50,7 +50,7 @@ async function loadSeed(){
     }
     state.meta.wishlistSourceVersion=2;
   }
-  state.bills.forEach(b=>{if(!b.nextDue)b.nextDue=guessDue(b);});
+  state.bills.forEach(b=>{if(!b.nextDue)b.nextDue=guessDue(b);if(b.priority==='adjustable')b.priority='adjustable_amount';if(!b.endMode)b.endMode='never';});
   save();
 }
 function defaultSettings(){return {setupWizardStep:0,setupWizardComplete:false,greenThreshold:100,warningThreshold:50,criticalThreshold:0,forecastRange:'30',tutorialSeen:false,startingPointSet:false,hourlyRate:0,rateEffectiveDate:today,rateHistory:[],anytimePayRate:.60,payrollMode:'detailed',payrollTaxYear:2026,workState:'CO',filingStatus:'single',payFrequency:'weekly',w4Step2:false,w4Step3:0,w4Step4a:0,w4Step4b:0,w4Step4c:0,quickDeductionRate:20,socialSecurityRate:.062,medicareRate:.0145,benefits:0,'401kRate':0,stateProgramRate:0,stateProgramConfigured:false,localTaxRate:0,stateTaxRate:0,stateTaxConfigured:false,ytdSSWages:0,ytdMedicareWages:0,fixedPostTax:0,garnishmentEnabled:false,garnishmentMode:'percent',garnishmentRate:0,garnishmentFixed:0,garnishmentProtected:0,startingBalance:0,startingDate:today,buffer:0};}
@@ -93,11 +93,18 @@ function activeBillsEvents(start,end,bills=state.bills){
   const out=[];
   bills.filter(b=>b.active!==false).forEach(b=>{
     if(!b.nextDue)return;
-    let d=b.nextDue, guard=0, first=true;
+    let d=b.nextDue,guard=0,first=true,payments=Number(b.paymentsMade)||0;
     while(d<=end&&guard++<100){
-      const amount=first&&b.nextAmount!=null?Number(b.nextAmount):Number(b.amount||0);
-      if(d>=start)out.push({id:`${b.id}-${d}`,date:d,amount:-amount,description:b.name,kind:'bill',sourceId:b.id});
-      first=false;d=nextDueAfter(b,d); if(!d)break;
+      if(b.endMode==='date'&&b.endDate&&d>b.endDate)break;
+      if(b.endMode==='count'&&b.endCount&&payments>=Number(b.endCount))break;
+      const splits=first&&Array.isArray(b.nextSplits)?b.nextSplits:null;
+      if(splits&&splits.length){
+        splits.forEach((part,i)=>{if(part.date>=start&&part.date<=end&&Number(part.amount)>0)out.push({id:`${b.id}-split-${i}-${part.date}`,date:part.date,amount:-Number(part.amount),description:`${b.name} · part ${i+1}`,kind:'bill',sourceId:b.id});});
+      }else{
+        const amount=first&&b.nextAmount!=null?Number(b.nextAmount):Number(b.amount||0);
+        if(d>=start&&amount>0)out.push({id:`${b.id}-${d}`,date:d,amount:-amount,description:b.name,kind:'bill',sourceId:b.id});
+      }
+      first=false;payments++;d=nextDueAfter(b,d);if(!d)break;
     }
   });
   return out;
@@ -253,7 +260,7 @@ function renderOverview(){
   
   const alert=$('forecastAlert');
   if(!state.settings.startingPointSet){alert.className='forecast-alert warning';alert.innerHTML='<b>One last setup step</b><span>Enter the amount of cash you are including in your forecast. Then the app can calculate your projected balance.</span><button class="mini-button" data-go="settings">Enter starting balance</button>';alert.classList.remove('hidden');}
-  else if(p.low.balance<=warning){const daysAway=firstCross?Math.max(0,Math.round((parseDate(firstCross.date)-parseDate(today))/86400000)):0;const isCritical=p.low.balance<=critical;alert.className='forecast-alert '+(isCritical?'critical':'warning');alert.innerHTML=`<b>${isCritical?'Critical balance projected':'Balance warning'}</b><span>${firstCross?`Your balance is projected to reach ${money(firstCross.balance)} on ${dateLabel(firstCross.date)}.`:'Your projected balance falls below your warning threshold.'} Lowest point: ${money(p.low.balance)} on ${dateLabel(p.low.date)}.</span><small>${daysAway===0?'This threshold is reached today.':`About ${daysAway} day${daysAway===1?'':'s'} away.`} Review upcoming activity or test a what-if change in Bills.</small><button class="mini-button" data-go="bills">Explore bill options</button>`;alert.classList.remove('hidden');}
+  else if(p.low.balance<=warning){const daysAway=firstCross?Math.max(0,Math.round((parseDate(firstCross.date)-parseDate(today))/86400000)):0;const isCritical=p.low.balance<=critical;alert.className='forecast-alert '+(isCritical?'critical':'warning');alert.innerHTML=`<b>${isCritical?'Critical balance projected':'Balance warning'}</b><span>${firstCross?`Your balance is projected to reach ${money(firstCross.balance)} on ${dateLabel(firstCross.date)}.`:'Your projected balance falls below your warning threshold.'} Lowest point: ${money(p.low.balance)} on ${dateLabel(p.low.date)}.</span><small>${daysAway===0?'This threshold is reached today.':`About ${daysAway} day${daysAway===1?'':'s'} away.`} Review upcoming activity or test a what-if change in Expenses.</small><button class="mini-button" data-go="bills">Explore expense options</button>`;alert.classList.remove('hidden');}
   else if(p.low.balance<green){alert.className='forecast-alert warning';alert.innerHTML=`<b>Below your preferred minimum</b><span>Your forecast stays positive, but dips below your personal comfort level of ${money(green)}.</span><small>Lowest point: ${money(p.low.balance)} on ${dateLabel(p.low.date)}.</small>`;alert.classList.remove('hidden');}
   else{alert.className='forecast-alert good';alert.innerHTML=`<b>Your forecast is within your comfort zone</b><span>Balances remain above your warning threshold throughout this ${rangeLabel(range).toLowerCase()} view.</span>`;alert.classList.remove('hidden');}
   alert.querySelectorAll('[data-go]').forEach(button=>button.addEventListener('click',()=>showPage(button.dataset.go)));
@@ -261,26 +268,30 @@ function renderOverview(){
   $('nextPayday').textContent=payday?dateLabel(payday.date):'—';$('paydayAmount').textContent=payday?money(payday.amount)+' estimated':'Add scheduled income or log workdays';
   $('todayLabel').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}).toUpperCase();
   const up=p.events.filter(e=>e.date>=today).slice(0,6);
-  $('upcomingList').innerHTML=up.length?up.map(e=>`<div class="activity-item"><div class="activity-main"><b>${esc(e.description)}</b><small>${dateLabel(e.date)} · ${e.kind==='bill'?'Scheduled bill':e.kind==='payday'?'Payday':e.kind==='scheduled-income'?'Scheduled income':'Budget entry'}</small></div><span class="amount ${e.amount>=0?'positive':'negative'}">${e.amount>=0?'+':'−'}${money(Math.abs(e.amount))}</span></div>`).join(''):'<div class="empty-state">Nothing scheduled yet. Add a bill or workday to build your forecast.</div>';
+  $('upcomingList').innerHTML=up.length?up.map(e=>`<div class="activity-item"><div class="activity-main"><b>${esc(e.description)}</b><small>${dateLabel(e.date)} · ${e.kind==='bill'?'Scheduled bill':e.kind==='payday'?'Payday':e.kind==='scheduled-income'?'Scheduled income':'Budget entry'}</small></div><span class="amount ${e.amount>=0?'positive':'negative'}">${e.amount>=0?'+':'−'}${money(Math.abs(e.amount))}</span></div>`).join(''):'<div class="empty-state">Nothing scheduled yet. Add an expense or workday to build your forecast.</div>';
 }
 function rangeLabel(range){return ({'7':'Next 7 days','30':'Next 30 days','90':'Next 90 days','quarter':'Current quarter','365':'Next year'})[String(range)]||`Next ${range} days`;}
 function renderForecastChart(p,green,warning,critical){
   const el=$('forecastChart');if(!el)return;if(!state.settings.startingPointSet){el.innerHTML='<div class="empty-state">Your forecast will appear here after you enter your current available balance in Settings.</div>';return;}const vals=p.rows.map(r=>r.balance);if(!vals.length){el.innerHTML='<div class="empty-state">Add financial activity to see your forecast.</div>';return;}
   const min=Math.min(...vals,critical,warning,green),max=Math.max(...vals,critical,warning,green),span=Math.max(1,max-min),w=680,h=190,pad=18;
-  const sampled=p.rows.filter((r,i)=>i===0||i===p.rows.length-1||i%Math.max(1,Math.ceil(p.rows.length/28))===0);
+  const sampled=p.rows;
   const xy=sampled.map((r,i)=>[pad+(i/(Math.max(1,sampled.length-1)))*(w-pad*2),h-pad-((r.balance-min)/span)*(h-pad*2)]);
   const line=xy.map((pt,i)=>`${i?'L':'M'}${pt[0].toFixed(1)},${pt[1].toFixed(1)}`).join(' ');
   const y=v=>h-pad-((v-min)/span)*(h-pad*2);
   const threshold=(v,cls,label)=>v>=min&&v<=max?`<line x1="${pad}" y1="${y(v)}" x2="${w-pad}" y2="${y(v)}" class="threshold ${cls}"/><text x="${w-pad}" y="${Math.max(11,y(v)-5)}" text-anchor="end" class="chart-label">${label} ${money(v)}</text>`:'';
   const first=sampled[0].date,last=sampled[sampled.length-1].date;
-  el.innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Projected balance chart from ${dateLabel(first)} to ${dateLabel(last)}"><line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" class="chart-axis"/>${threshold(green,'comfort','Green')}${threshold(warning,'warn','Warning')}${threshold(critical,'danger','Critical')}<path d="${line}" class="balance-path"/><circle cx="${xy[xy.length-1][0]}" cy="${xy[xy.length-1][1]}" r="4" class="chart-dot"/><text x="${pad}" y="${h-2}" class="chart-label">${dateLabel(first)}</text><text x="${w-pad}" y="${h-2}" text-anchor="end" class="chart-label">${dateLabel(last)}</text></svg>`;
+  el.innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Projected balance chart from ${dateLabel(first)} to ${dateLabel(last)}"><line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" class="chart-axis"/>${threshold(green,'comfort','Green')}${threshold(warning,'warn','Warning')}${threshold(critical,'danger','Critical')}<path d="${line}" class="balance-path"/><g class="chart-hitpoints">${sampled.map((r,i)=>`<circle class="chart-hit" data-index="${i}" cx="${xy[i][0]}" cy="${xy[i][1]}" r="10" tabindex="0" role="button" aria-label="${dateLabel(r.date)} projected balance ${money(r.balance)}"/>`).join('')}</g><circle cx="${xy[xy.length-1][0]}" cy="${xy[xy.length-1][1]}" r="4" class="chart-dot"/><g id="chartTooltip" class="chart-tooltip hidden"></g><text x="${pad}" y="${h-2}" class="chart-label">${dateLabel(first)}</text><text x="${w-pad}" y="${h-2}" text-anchor="end" class="chart-label">${dateLabel(last)}</text></svg>`;
+  const svg=el.querySelector('svg'),tooltip=el.querySelector('#chartTooltip');
+  const showPoint=(idx)=>{const r=sampled[idx],x=xy[idx][0],yPos=xy[idx][1];tooltip.innerHTML=`<rect x="${Math.min(w-176,Math.max(pad,x-82))}" y="${Math.max(4,yPos-43)}" width="168" height="36" rx="7" class="chart-tooltip-bg"/><text x="${Math.min(w-176,Math.max(pad,x-82))+8}" y="${Math.max(4,yPos-43)+14}" class="chart-tooltip-text">${dateLabel(r.date)}</text><text x="${Math.min(w-176,Math.max(pad,x-82))+8}" y="${Math.max(4,yPos-43)+28}" class="chart-tooltip-text">${money(r.balance)}</text>`;tooltip.classList.remove('hidden');};
+  el.querySelectorAll('.chart-hit').forEach(hit=>{const show=()=>showPoint(Number(hit.dataset.index));hit.addEventListener('click',show);hit.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();show();}});});
+  svg.addEventListener('click',e=>{const rect=svg.getBoundingClientRect(),x=(e.clientX-rect.left)/Math.max(1,rect.width)*w;let nearest=0,best=Infinity;xy.forEach((pt,i)=>{const dist=Math.abs(pt[0]-x);if(dist<best){best=dist;nearest=i;}});showPoint(nearest);});
 }
 
 function renderTimeline(){
   const range=$('timelineRange').value||'90',days=forecastDays(range),p=projection(days),items=[];
   $('timelineSummary').innerHTML=`<span class="summary-chip">End balance: <b>${money(p.ending)}</b></span><span class="summary-chip">Lowest: <b>${money(p.low.balance)}</b> on ${dateLabel(p.low.date)}</span>`;
   p.rows.forEach(row=>row.events.forEach(e=>items.push({...e,running:row.balance})));
-  $('timelineList').innerHTML=items.length?items.map(e=>`<div class="timeline-item"><div class="timeline-date">${dateLabel(e.date)}</div><div class="timeline-main"><b>${esc(e.description)}</b><small>${e.kind==='bill'?'Recurring bill':e.kind==='payday'?'Estimated direct deposit':e.kind==='scheduled-income'?'Recurring income':e.kind==='income'?'Income':'Budget entry'}</small></div><div style="text-align:right"><div class="amount ${e.amount>=0?'positive':'negative'}">${e.amount>=0?'+':'−'}${money(Math.abs(e.amount))}</div><div class="timeline-running">${money(e.running)}</div></div>${e.kind!=='bill'&&e.kind!=='payday'?`<button class="mini-button" data-edit-entry="${e.id}">Edit</button>`:''}</div>`).join(''):'<div class="empty-state">No entries in this range.</div>';
+  $('timelineList').innerHTML=items.length?items.map(e=>`<div class="timeline-item"><div class="timeline-date">${dateLabel(e.date)}</div><div class="timeline-main"><b>${esc(e.description)}</b><small>${e.kind==='bill'?'Recurring expense':e.kind==='payday'?'Estimated direct deposit':e.kind==='scheduled-income'?'Recurring income':e.kind==='income'?'Income':'Budget entry'}</small></div><div style="text-align:right"><div class="amount ${e.amount>=0?'positive':'negative'}">${e.amount>=0?'+':'−'}${money(Math.abs(e.amount))}</div><div class="timeline-running">${money(e.running)}</div></div>${e.kind!=='bill'&&e.kind!=='payday'?`<button class="mini-button" data-edit-entry="${e.id}">Edit</button>`:''}</div>`).join(''):'<div class="empty-state">No entries in this range.</div>';
   $('timelineList').querySelectorAll('[data-edit-entry]').forEach(b=>b.addEventListener('click',()=>editEntry(b.dataset.editEntry)));
 }
 function renderWork(){
@@ -330,10 +341,10 @@ function renderScheduledIncome(){
 function renderBills(){
   const active=state.bills.filter(b=>b.active!==false);
   const selected=$('billScenarioSelect')?.value;
-  if($('billScenarioSelect'))$('billScenarioSelect').innerHTML=active.map(b=>`<option value="${b.id}">${esc(b.name)} · ${money(b.amount)}</option>`).join('')||'<option value="">No active bills</option>';
+  if($('billScenarioSelect'))$('billScenarioSelect').innerHTML=active.map(b=>`<option value="${b.id}">${esc(b.name)} · ${b.amountUnknown?'Amount not set':money(b.amount)}</option>`).join('')||'<option value="">No active expenses</option>';
   if(selected&&$('billScenarioSelect')&&active.some(b=>b.id===selected))$('billScenarioSelect').value=selected;
-  $('billStats').innerHTML=`<span class="summary-chip">${active.length} active bills</span><span class="summary-chip">${money(active.reduce((a,b)=>a+Number(b.amount||0),0))} scheduled per occurrence</span>`;
-  $('billList').innerHTML=active.length?active.sort((a,b)=>(a.nextDue||'').localeCompare(b.nextDue||'')).map(b=>`<div class="bill-item"><div class="bill-main"><b>${esc(b.name)}</b><div class="bill-meta">${money(b.amount)} · ${freqLabel(b.frequency)} · next ${dateLabel(b.nextDue)} · ${(b.priority||'essential').replace(/^./,c=>c.toUpperCase())}</div></div><div class="bill-actions"><button class="mini-button" data-bill-edit="${b.id}">Edit</button><button class="mini-button" data-bill-paid="${b.id}">Paid</button></div></div>`).join(''):'<div class="empty-state">No active bills yet.</div>';
+  $('billStats').innerHTML=`<span class="summary-chip">${active.length} active expenses</span><span class="summary-chip">${money(active.reduce((a,b)=>a+Number(b.amount||0),0))} scheduled per occurrence</span>`;
+  $('billList').innerHTML=active.length?active.sort((a,b)=>(a.nextDue||'').localeCompare(b.nextDue||'')).map(b=>`<div class="bill-item"><div class="bill-main"><b>${esc(b.name)}</b><div class="bill-meta">${b.amountUnknown?'Amount not set':money(b.amount)} · ${freqLabel(b.frequency)} · next ${dateLabel(b.nextDue)} · ${({essential:'Essential',adjustable_amount:'Adjustable amount',adjustable_date:'Adjustable date',optional:'Optional'}[b.priority||'essential'])}</div></div><div class="bill-actions"><button class="mini-button" data-bill-edit="${b.id}">Edit</button><button class="mini-button" data-bill-paid="${b.id}">Paid</button></div></div>`).join(''):'<div class="empty-state">No active expenses yet.</div>';
   $('billList').querySelectorAll('[data-bill-edit]').forEach(b=>b.addEventListener('click',()=>editBill(b.dataset.billEdit)));
   $('billList').querySelectorAll('[data-bill-paid]').forEach(b=>b.addEventListener('click',()=>markBillPaid(b.dataset.billPaid)));
 }
@@ -351,7 +362,7 @@ function renderPurchases(){
 function renderSettings(){
   $('startingBalance').value=state.settings.startingBalance;$('startingDate').value=state.settings.startingDate;$('startingBuffer').value=state.settings.buffer;
   $('greenThreshold').value=state.settings.greenThreshold??100;$('warningThreshold').value=state.settings.warningThreshold??50;$('criticalThreshold').value=state.settings.criticalThreshold??0;$('defaultForecastRange').value=state.settings.forecastRange||'30';
-  $('importSummary').innerHTML=`Saved on this device: <b>Yes</b><br>Transactions: <b>${state.transactions.length}</b><br>Bills: <b>${state.bills.length}</b><br>Wishlist items: <b>${state.purchases.length}</b><br>Workdays logged: <b>${state.workdays.length}</b><br>Scheduled income sources: <b>${(state.incomes||[]).length}</b>`;
+  $('importSummary').innerHTML=`Saved on this device: <b>Yes</b><br>Transactions: <b>${state.transactions.length}</b><br>Expenses: <b>${state.bills.length}</b><br>Wishlist items: <b>${state.purchases.length}</b><br>Workdays logged: <b>${state.workdays.length}</b><br>Scheduled income sources: <b>${(state.incomes||[]).length}</b>`;
 }
 function showPage(name){
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+name));
@@ -368,32 +379,42 @@ function editWork(id){
 }
 function editBill(id){
   const b=state.bills.find(x=>x.id===id);if(!b)return;
-  $('billId').value=b.id;$('billName').value=b.name;$('billAmount').value=b.amount;$('billFrequency').value=b.frequency;$('billDue').value=b.nextDue;$('billCategory').value=b.category||'Bills';if($('billPriority'))$('billPriority').value=b.priority||'essential';$('billFormTitle').textContent='Edit bill';$('cancelBillEdit').classList.remove('hidden');$('billForm').scrollIntoView({behavior:'smooth'});
+  $('billId').value=b.id;$('billName').value=b.name;$('billAmount').value=b.amount??'';$('billAmountUnknown').checked=!!b.amountUnknown;$('billAmount').disabled=!!b.amountUnknown;$('billEndMode').value=b.endMode||'never';$('billEndDate').value=b.endDate||'';$('billEndCount').value=b.endCount||'';$('billEndDateWrap').classList.toggle('hidden',($('billEndMode').value||'never')!=='date');$('billEndCountWrap').classList.toggle('hidden',($('billEndMode').value||'never')!=='count');$('billFrequency').value=b.frequency;$('billDue').value=b.nextDue;if($('billPriority'))$('billPriority').value=b.priority||'essential';$('billFormTitle').textContent='Edit expense';$('cancelBillEdit').classList.remove('hidden');$('billForm').scrollIntoView({behavior:'smooth'});
 }
-function resetBillForm(){ $('billForm').reset();$('billId').value='';$('billFormTitle').textContent='Add a bill';$('cancelBillEdit').classList.add('hidden');$('billDue').value=today;}
+function resetBillForm(){ $('billForm').reset();$('billAmount').disabled=false;$('billId').value='';$('billFormTitle').textContent='Add an expense';$('cancelBillEdit').classList.add('hidden');$('billDue').value=today;$('billEndMode').value='never';$('billEndDateWrap').classList.add('hidden');$('billEndCountWrap').classList.add('hidden');}
 function markBillPaid(id){
   const b=state.bills.find(x=>x.id===id);if(!b)return;
   const d=b.nextDue||today;
-  state.transactions.push({id:uid(),date:d,amount:-Number(b.nextAmount??b.amount),description:`${b.name} (paid)`,kind:'expense'});
-  delete b.nextAmount;const next=nextDueAfter(b,d);if(next)b.nextDue=next;else b.active=false;
+  if(Array.isArray(b.nextSplits)&&b.nextSplits.length){b.nextSplits.forEach((part,i)=>state.transactions.push({id:uid(),date:part.date,amount:-Number(part.amount),description:`${b.name} · part ${i+1} (paid)`,kind:'expense'}));}
+  else state.transactions.push({id:uid(),date:d,amount:-Number(b.nextAmount??b.amount),description:`${b.name} (paid)`,kind:'expense'});
+  delete b.nextAmount;delete b.nextSplits;b.paymentsMade=(Number(b.paymentsMade)||0)+1;const next=nextDueAfter(b,d);if(next&&!(b.endMode==='date'&&b.endDate&&next>b.endDate)&&!(b.endMode==='count'&&b.endCount&&b.paymentsMade>=Number(b.endCount)))b.nextDue=next;else b.active=false;
   save();render();toast(next?'Marked paid. Next due date advanced.':'Marked paid and closed.');
 }
 
 function previewBillScenario(){
-  const id=$('billScenarioSelect').value,b=state.bills.find(x=>x.id===id);if(!b||!b.nextDue)return toast('Choose a bill with a scheduled next due date.');
-  const mode=$('billScenarioMode').value;let nextDue=b.nextDue,nextAmount=b.nextAmount;
-  if(mode==='double'){nextDue=nextDueAfter(b,b.nextDue);if(!nextDue)return toast('This bill has no recurring next date to defer to.');nextAmount=Number(b.amount||0)*2;}
-  else{nextDue=$('billScenarioDate').value;if(!nextDue)return toast('Choose the new payment date.');nextAmount=b.nextAmount??b.amount;}
-  const scenarioBills=state.bills.map(x=>x.id===id?{...x,nextDue,nextAmount}:x);
-  const base=projection(365),test=projection(365,null,scenarioBills);pendingBillScenario={id,nextDue,nextAmount};
+  const id=$('billScenarioSelect').value,b=state.bills.find(x=>x.id===id);if(!b||!b.nextDue)return toast('Choose an expense with a scheduled next due date.');
+  if(b.amountUnknown||!(Number(b.amount)>0))return toast('Enter an estimated amount for this expense before testing a payment scenario.');
+  const mode=$('billScenarioMode').value;let nextDue=b.nextDue,nextAmount=b.nextAmount??b.amount,nextSplits=null;
+  if(mode==='double'){nextDue=nextDueAfter(b,b.nextDue);if(!nextDue)return toast('This expense has no recurring next date to defer to.');nextAmount=Number(b.amount||0)*2;}
+  else if(mode==='split'){
+    const firstAmount=Number($('billSplitAmount').value),firstDate=$('billSplitDate').value,secondDate=$('billSplitRemainderDate').value;
+    const total=Number(b.nextAmount??b.amount),remaining=Math.round((total-firstAmount)*100)/100;
+    if(!(firstAmount>0)||firstAmount>=total||!firstDate||!secondDate||remaining<=0)return toast('Enter a first payment greater than zero but less than the full amount, plus both payment dates.');
+    if(secondDate<firstDate)return toast('The remaining payment date must be on or after the first payment date.');
+    nextSplits=[{amount:firstAmount,date:firstDate},{amount:remaining,date:secondDate}];nextDue=firstDate;nextAmount=0;
+  }else{nextDue=$('billScenarioDate').value;if(!nextDue)return toast('Choose the new payment date.');}
+  const scenarioBills=state.bills.map(x=>x.id===id?{...x,nextDue,nextAmount,nextSplits}:x);
+  const base=projection(365),test=projection(365,null,scenarioBills);pendingBillScenario={id,nextDue,nextAmount,nextSplits};
   const box=$('billScenarioResult');box.classList.remove('hidden','unsafe');
-  const delta=test.low.balance-base.low.balance;box.innerHTML=`<b>Preview only · ${esc(b.name)}</b><br>Next payment: ${dateLabel(b.nextDue)} → ${dateLabel(nextDue)}<br>Next payment amount: ${money(nextAmount??b.amount)}<br><br>Original lowest projected balance: <b>${money(base.low.balance)}</b> on ${dateLabel(base.low.date)}<br>Scenario lowest projected balance: <b>${money(test.low.balance)}</b> on ${dateLabel(test.low.date)}<br>Change in lowest balance: <b class="${delta>=0?'positive':'negative'}">${delta>=0?'+':''}${money(delta)}</b><br><small>Future recurring payments return to the regular bill amount after this next occurrence. Nothing has changed in your actual schedule yet.</small>`;
+  const delta=test.low.balance-base.low.balance;
+  const splitText=nextSplits?`<br>Payment 1: ${money(nextSplits[0].amount)} on ${dateLabel(nextSplits[0].date)}<br>Payment 2: ${money(nextSplits[1].amount)} on ${dateLabel(nextSplits[1].date)}`:`<br>Next payment: ${dateLabel(b.nextDue)} → ${dateLabel(nextDue)}<br>Next payment amount: ${money(nextAmount??b.amount)}`;
+  box.innerHTML=`<b>Preview only · ${esc(b.name)}</b>${splitText}<br><br>Original lowest projected balance: <b>${money(base.low.balance)}</b> on ${dateLabel(base.low.date)}<br>Scenario lowest projected balance: <b>${money(test.low.balance)}</b> on ${dateLabel(test.low.date)}<br>Change in lowest balance: <b class="${delta>=0?'positive':'negative'}">${delta>=0?'+':''}${money(delta)}</b><br><small>Only the next occurrence changes. Future recurring payments return to the regular schedule. Nothing changes until you apply it.</small>`;
   $('applyBillScenario').disabled=false;
 }
 function applyBillScenario(){
-  if(!pendingBillScenario)return toast('Preview a bill change first.');
-  state.bills=state.bills.map(b=>b.id===pendingBillScenario.id?{...b,nextDue:pendingBillScenario.nextDue,nextAmount:pendingBillScenario.nextAmount}:b);
-  pendingBillScenario=null;save();$('billScenarioResult').classList.add('hidden');$('applyBillScenario').disabled=true;render();toast('Bill scenario applied to your schedule.');
+  if(!pendingBillScenario)return toast('Preview an expense change first.');
+  state.bills=state.bills.map(b=>b.id===pendingBillScenario.id?{...b,nextDue:pendingBillScenario.nextDue,nextAmount:pendingBillScenario.nextAmount,nextSplits:pendingBillScenario.nextSplits||null}:b);
+  pendingBillScenario=null;save();$('billScenarioResult').classList.add('hidden');$('applyBillScenario').disabled=true;render();toast('Expense scenario applied to your schedule.');
 }
 
 function editPurchase(id){
@@ -431,7 +452,7 @@ function openWelcome(){
   $('demoBars').dataset.changed='0';$('demoLowestLabel').textContent='Lowest before change';$('demoLowest').textContent='-$160';$('demoLowest').className='demo-negative';$('demoExplanation').textContent='The forecast spots a shortfall before it happens. Alex can explore moving a bill, adjusting spending, or another realistic option.';$('demoTryChange').textContent='Try moving a bill in this example';
   if(!$('welcomeDialog').open)$('welcomeDialog').showModal();
 }
-function finishWelcome(destination){state.settings.tutorialSeen=true;save();$('welcomeDialog').close();if(destination==='wizard')openSetupWizard();else if(destination)showPage(destination);else toast('You can replay the app tour anytime from Settings.');}
+function finishWelcome(destination){state.settings.tutorialSeen=true;save();$('welcomeDialog').close();if(destination==='wizard')openSetupWizard();else if(destination)showPage(destination);else{render();showPage('overview');toast('You can add income and expenses whenever you are ready.');}}
 function toggleDemoChange(){const changed=$('demoBars').dataset.changed!=='1';$('demoBars').dataset.changed=changed?'1':'0';$('demoLowestLabel').textContent=changed?'Lowest after change':'Lowest before change';$('demoLowest').textContent=changed?'$180':'-$160';$('demoLowest').className=changed?'demo-positive':'demo-negative';$('demoBars').innerHTML=changed?'<div style="height:88%"><span>$1,200</span><i></i><small>Today</small></div><div style="height:62%"><span>$800</span><i></i><small>5th</small></div><div style="height:37%"><span>$450</span><i></i><small>10th</small></div><div style="height:19%"><span>$190</span><i></i><small>15th</small></div><div style="height:18%"><span>$180</span><i></i><small>20th</small></div><div style="height:94%"><span>$1,600</span><i></i><small>Payday</small></div>':'<div style="height:88%"><span>$1,200</span><i></i><small>Today</small></div><div style="height:62%"><span>$800</span><i></i><small>5th</small></div><div style="height:37%"><span>$450</span><i></i><small>10th</small></div><div style="height:19%"><span>$190</span><i></i><small>15th</small></div><div class="negative-bar" style="height:8%"><span>-$160</span><i></i><small>20th</small></div><div style="height:91%"><span>$1,260</span><i></i><small>Payday</small></div>';$('demoExplanation').textContent=changed?'Moving a $340 bill from before payday to after payday keeps Alex above zero in this simplified example. The forecast recalculates immediately so the impact is visible before Alex changes anything in real life.':'The forecast spots a shortfall before it happens. Alex can explore moving a bill, adjusting spending, or another realistic option.';$('demoTryChange').textContent=changed?'Reset the example':'Try moving a bill in this example';}
 const WIZARD_STEPS=[
   {title:'Understand your accounts',time:'About 5 minutes',eyebrow:'STEP 1 · ACCOUNTS',body:()=>`
@@ -455,34 +476,35 @@ const WIZARD_STEPS=[
       </form><div id="wizIncomeList" class="wizard-added-list">${existing.map(x=>`<div><span><b>${esc(x.name)}</b><small>${money(x.amount)} · ${freqLabel(x.frequency)} · next ${dateLabel(x.nextDate)}</small></span><button type="button" class="mini-button" data-wiz-remove-income="${x.id}">Remove</button></div>`).join('')||'<p class="wizard-hint">No recurring income added yet. You can continue and add it later.</p>'}</div>
       <div class="wizard-note"><b>Variable pay?</b><p>If your hours change week to week, you can also use Work & Pay to log actual workdays. Avoid entering the same paycheck here and through workday forecasting.</p></div>`;
   }},
-  {title:'Review recurring bills',time:'About 10–15 minutes',eyebrow:'STEP 3 · RECURRING EXPENSES',body:()=>{
+  {title:'Review recurring expenses',time:'About 10–15 minutes',eyebrow:'STEP 3 · RECURRING EXPENSES',body:()=>{
     const bills=state.bills.filter(b=>b.active!==false);
     return `<p class="wizard-lead">Recurring expenses are the commitments that repeatedly reduce your available cash. Review anything already entered, then add what is missing.</p>
-      ${bills.length?`<div class="wizard-existing"><b>Already in your app · ${bills.length} bills</b>${bills.map(b=>`<div class="wizard-existing-row"><span><b>${esc(b.name)}</b><small>${money(b.amount)} · ${freqLabel(b.frequency)} · ${dateLabel(b.nextDue)}</small></span><label class="field compact"><span class="sr-only">Priority</span><select data-wiz-priority="${b.id}"><option value="essential" ${(b.priority||'essential')==='essential'?'selected':''}>Essential</option><option value="adjustable" ${b.priority==='adjustable'?'selected':''}>Adjustable</option><option value="optional" ${b.priority==='optional'?'selected':''}>Optional</option></select></label></div>`).join('')}</div>`:'<div class="wizard-note"><b>No recurring bills found yet.</b><p>Add your regular commitments below. You can also add them later in Bills.</p></div>'}
-      <div class="wizard-subheading">Add a missing bill</div>
+      ${bills.length?`<div class="wizard-existing"><b>Already in your app · ${bills.length} expenses</b>${bills.map(b=>`<div class="wizard-existing-row"><span><b>${esc(b.name)}</b><small>${b.amountUnknown?'Amount not set':money(b.amount)} · ${freqLabel(b.frequency)} · ${dateLabel(b.nextDue)}</small></span><label class="field compact"><span class="sr-only">Priority</span><select data-wiz-priority="${b.id}"><option value="essential" ${(b.priority||'essential')==='essential'?'selected':''}>Essential</option><option value="adjustable_amount" ${b.priority==='adjustable_amount'?'selected':''}>Adjustable amount</option><option value="adjustable_date" ${b.priority==='adjustable_date'?'selected':''}>Adjustable date</option><option value="optional" ${b.priority==='optional'?'selected':''}>Optional</option></select></label></div>`).join('')}</div>`:'<div class="wizard-note"><b>No recurring expenses found yet.</b><p>Add your regular commitments below. You can also add them later in Expenses.</p></div>'}
+      <div class="wizard-subheading">Add a missing expense</div>
       <form id="wizBillForm" class="form-grid wizard-form">
-        <label class="field full"><span>Bill or expense name</span><input id="wizBillName" placeholder="Rent, phone, insurance…"></label>
-        <label class="field"><span>Amount ($)</span><input id="wizBillAmount" type="number" min="0" step=".01" placeholder="0.00"></label>
+        <label class="field full"><span>Expense name</span><input id="wizBillName" list="expenseSuggestions" placeholder="Rent, phone, insurance…"></label>
+        <label class="field"><span>Amount ($)</span><input id="wizBillAmount" type="number" min="0" step=".01" placeholder="Leave blank if unknown"></label>
+        <label class="check-line full"><input type="checkbox" id="wizBillAmountUnknown"> I don't know the amount yet</label>
         <label class="field"><span>Frequency</span><select id="wizBillFrequency"><option value="monthly">Monthly</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="every30">Every 30 days</option></select></label>
         <label class="field"><span>Next due date</span><input id="wizBillDate" type="date" value="${today}"></label>
-        <label class="field"><span>Priority</span><select id="wizBillPriority"><option value="essential">Essential</option><option value="adjustable">Adjustable</option><option value="optional">Optional</option></select></label>
-        <button class="secondary-button full" type="button" id="wizAddBill">＋ Add bill</button>
+        <label class="field"><span>Priority</span><select id="wizBillPriority"><option value="essential">Essential</option><option value="adjustable_amount">Adjustable amount</option><option value="adjustable_date">Adjustable date</option><option value="optional">Optional</option></select></label>
+        <button class="secondary-button full" type="button" id="wizAddBill">＋ Add expense</button>
       </form><p class="wizard-hint">Essential = important obligations or basic needs. Adjustable = worth reviewing or potentially reducing. Optional = discretionary. These are labels for planning, not judgments.</p>
       <div id="wizBillAdded" class="wizard-added-list"></div>`;
   }},
   {title:'Account for everyday spending',time:'About 5–10 minutes',eyebrow:'STEP 4 · FLEXIBLE SPENDING',body:()=>`
-    <p class="wizard-lead">Bills aren't the whole picture. Groceries, fuel, household supplies, and other day-to-day spending also affect how long your money lasts.</p>
+    <p class="wizard-lead">Recurring expenses aren't the whole picture. Groceries, fuel, household supplies, and other day-to-day spending also affect how long your money lasts.</p>
     <div class="wizard-note"><b>Start with a realistic estimate.</b><p>You can refine it later using actual spending. If you don't know the amount yet, it's okay to leave this blank and continue.</p></div>
     <form id="wizSpendingForm" class="form-grid wizard-form">
       <label class="field"><span>Typical weekly everyday spending ($)</span><input id="wizWeeklySpend" type="number" min="0" step=".01" value="${state.settings.weeklySpendingEstimate||''}" placeholder="e.g. 150"></label>
       <label class="field"><span>What does it mainly cover?</span><select id="wizSpendCategory"><option>Groceries & fuel</option><option>Food & household</option><option>Transportation</option><option>General everyday spending</option></select></label>
     </form>
-    <p class="wizard-hint">This estimate will be added as a weekly recurring forecast expense. You can edit or remove it later in Bills. Avoid including amounts that are already counted in another bill.</p>
+    <p class="wizard-hint">This estimate will be added as a weekly recurring forecast expense. You can edit or remove it later in Expenses. Avoid including amounts that are already counted in another expense.</p>
     <label class="check-line"><input type="checkbox" id="wizSkipSpending" ${state.settings.weeklySpendingSkipped?'checked':''}> I want to skip this for now</label>
     `},
   {title:'Set your starting balance',time:'About 2 minutes',eyebrow:'STEP 5 · LAUNCH YOUR FORECAST',body:()=>`
     <p class="wizard-lead">This is the final piece. Enter the money you want included in your forecast as of today. From here, Cashflow will project what happens as income arrives and expenses are paid.</p>
-    <label class="field"><span>Combined available balance today ($)</span><input id="wizStartingBalance" type="number" step=".01" value="${Number(state.settings.startingBalance)||''}" placeholder="0.00"></label>
+    <label class="field"><span>Combined available balance today ($)</span><input id="wizStartingBalance" type="number" step=".01" value="${Number(state.settings.startingBalance??0)}" placeholder="0.00"></label>
     <label class="field"><span>Minimum balance you'd like to keep ($)</span><input id="wizBuffer" type="number" step=".01" value="${Number(state.settings.greenThreshold??100)}"></label>
     <div class="wizard-note"><b>What happens next?</b><p>We'll calculate your projected daily balance, find the lowest point in your chosen forecast window, and flag dates that cross your personal comfort thresholds. You can adjust the green, warning, and critical levels in Settings.</p></div>
     <div class="wizard-summary" id="wizardSummary"></div>
@@ -496,8 +518,8 @@ function restoreWizardDraft(){const draft=state.settings.wizardDraft||{};Object.
 function renderWizardStep(){
   const step=WIZARD_STEPS[wizardStep];$('wizardTitle').textContent=step.title;$('wizardStepLabel').textContent=`Step ${wizardStep+1} of ${WIZARD_STEPS.length}`;$('wizardStepTime').textContent=step.time;$('wizardProgressBar').style.width=`${(wizardStep+1)/WIZARD_STEPS.length*100}%`;$('wizardContent').innerHTML=`<p class="eyebrow wizard-eyebrow">${step.eyebrow}</p>${step.body()}`;restoreWizardDraft();$('wizardBack').disabled=wizardStep===0;$('wizardBack').style.visibility=wizardStep===0?'hidden':'visible';$('wizardNext').textContent=wizardStep===WIZARD_STEPS.length-1?'Generate my forecast ✓':'Continue →';
   if(wizardStep===1){$('wizIncomeDate').value=today;$('wizAddIncome').onclick=()=>{captureWizardDraft();const name=$('wizIncomeName').value.trim(),amount=Number($('wizIncomeAmount').value),frequency=$('wizIncomeFrequency').value,nextDate=$('wizIncomeDate').value;if(!name||!(amount>0)||!nextDate){toast('Enter an income name, amount, and next deposit date.');return;}state.incomes.push({id:uid(),name,amount,frequency,nextDate,dayOfMonth:parseDate(nextDate).getDate(),active:true});state.settings.wizardDraft={...(state.settings.wizardDraft||{}),wizIncomeName:'',wizIncomeAmount:''};save();renderWizardStep();};$('wizIncomeList').onclick=e=>{const b=e.target.closest('[data-wiz-remove-income]');if(!b)return;state.incomes=state.incomes.filter(x=>x.id!==b.dataset.wizRemoveIncome);save();renderWizardStep();};}
-  if(wizardStep===2){$('wizAddBill').onclick=()=>{captureWizardDraft();const name=$('wizBillName').value.trim(),amount=Number($('wizBillAmount').value),frequency=$('wizBillFrequency').value,nextDue=$('wizBillDate').value,priority=$('wizBillPriority').value;if(!name||!(amount>0)||!nextDue){toast('Enter a bill name, amount, and due date.');return;}state.bills.push({id:uid(),name,amount,frequency,nextDue,dayOfMonth:parseDate(nextDue).getDate(),category:'Bills',priority,active:true});state.settings.wizardDraft={...(state.settings.wizardDraft||{}),wizBillName:'',wizBillAmount:''};save();render();renderWizardStep();};$('wizardContent').querySelectorAll('[data-wiz-priority]').forEach(sel=>sel.onchange=()=>{const b=state.bills.find(x=>x.id===sel.dataset.wizPriority);if(b){b.priority=sel.value;save();renderBills();}});}
-  if(wizardStep===4){const totalBills=state.bills.filter(b=>b.active!==false).length,totalIncome=(state.incomes||[]).filter(x=>x.active!==false).length;$('wizardSummary').innerHTML=`<div><b>${totalIncome}</b><small>Scheduled income sources</small></div><div><b>${totalBills}</b><small>Recurring bills</small></div>`;}
+  if(wizardStep===2){$('wizAddBill').onclick=()=>{captureWizardDraft();const name=$('wizBillName').value.trim(),unknown=$('wizBillAmountUnknown').checked,amount=unknown?0:Number($('wizBillAmount').value),frequency=$('wizBillFrequency').value,nextDue=$('wizBillDate').value,priority=$('wizBillPriority').value;if(!name||(!unknown&&!(amount>0))||!nextDue){toast('Enter an expense name, an amount or mark it unknown, and a due date.');return;}state.bills.push({id:uid(),name,amount,amountUnknown:unknown,frequency,nextDue,dayOfMonth:parseDate(nextDue).getDate(),priority,active:true,endMode:'never'});state.settings.wizardDraft={...(state.settings.wizardDraft||{}),wizBillName:'',wizBillAmount:''};save();render();renderWizardStep();};$('wizardContent').querySelectorAll('[data-wiz-priority]').forEach(sel=>sel.onchange=()=>{const b=state.bills.find(x=>x.id===sel.dataset.wizPriority);if(b){b.priority=sel.value;save();renderBills();}});}
+  if(wizardStep===4){const totalBills=state.bills.filter(b=>b.active!==false).length,totalIncome=(state.incomes||[]).filter(x=>x.active!==false).length;$('wizardSummary').innerHTML=`<div><b>${totalIncome}</b><small>Scheduled income sources</small></div><div><b>${totalBills}</b><small>Recurring expenses</small></div>`;}
 }
 function saveWizardStep(){
   if(wizardStep===0){state.settings.accountStyle=$('wizAccountStyle').value;state.settings.includeAccessibleSavings=$('wizIncludeSavings').checked;}
@@ -534,8 +556,10 @@ function init(){
     if(Math.abs(newRate-oldRate)>.0001){s.rateHistory=(s.rateHistory||[]).filter(x=>x.effectiveDate!==effectiveDate);s.rateHistory.push({effectiveDate,rate:newRate});s.rateHistory.sort((a,b)=>a.effectiveDate.localeCompare(b.effectiveDate));s.hourlyRate=newRate;s.rateEffectiveDate=effectiveDate;}
     const nextRate=$('sNextRate').value,nextDate=$('sNextRateDate').value;const previousNext=(s.rateHistory||[]).filter(x=>x.effectiveDate>today).sort((a,b)=>a.effectiveDate.localeCompare(b.effectiveDate))[0];if(nextRate!==''&&nextDate){if(previousNext)s.rateHistory=s.rateHistory.filter(x=>x.effectiveDate!==previousNext.effectiveDate);s.rateHistory=s.rateHistory.filter(x=>x.effectiveDate!==nextDate);s.rateHistory.push({effectiveDate:nextDate,rate:Math.max(0,Number(nextRate)||0)});s.rateHistory.sort((a,b)=>a.effectiveDate.localeCompare(b.effectiveDate));}
     s.payrollTaxYear=PAYROLL_RULES_YEAR;save();render();$('paySettingsForm').classList.add('hidden');toast('Paycheck assumptions saved locally.');};
-  $('previewBillScenario').onclick=previewBillScenario;$('applyBillScenario').onclick=applyBillScenario;$('billScenarioMode').onchange=()=>{$('billScenarioDateWrap').classList.toggle('hidden',$('billScenarioMode').value!=='move');pendingBillScenario=null;$('applyBillScenario').disabled=true;$('billScenarioResult').classList.add('hidden');};$('billScenarioSelect').onchange=()=>{pendingBillScenario=null;$('applyBillScenario').disabled=true;$('billScenarioResult').classList.add('hidden');const b=state.bills.find(x=>x.id===$('billScenarioSelect').value);if(b&&b.nextDue)$('billScenarioDate').value=b.nextDue;};
-  $('billForm').onsubmit=e=>{e.preventDefault();const id=$('billId').value;const due=$('billDue').value,frequency=$('billFrequency').value;const nextDue=due|| (frequency==='manual'?null:guessDue({frequency,dueText:'',dayOfMonth:null}));const b={id:id||uid(),name:$('billName').value.trim(),amount:Number($('billAmount').value)||0,frequency,nextDue,category:$('billCategory').value,priority:$('billPriority')?.value||'essential',dayOfMonth:due?parseDate(due).getDate():null,active:true};if(id)state.bills=state.bills.map(x=>x.id===id?{...x,...b}:x);else state.bills.push(b);save();resetBillForm();render();toast('Bill saved.');};
+  $('previewBillScenario').onclick=previewBillScenario;$('billEndMode').onchange=()=>{$('billEndDateWrap').classList.toggle('hidden',$('billEndMode').value!=='date');$('billEndCountWrap').classList.toggle('hidden',$('billEndMode').value!=='count');};$('billAmountUnknown').onchange=()=>{$('billAmount').disabled=$('billAmountUnknown').checked;if($('billAmountUnknown').checked)$('billAmount').value='';};$('applyBillScenario').onclick=applyBillScenario;
+  $('billSplitDate').value=today;$('billSplitRemainderDate').value=addDays(today,7);$('billScenarioDateWrap').classList.remove('hidden');$('billScenarioSplitWrap').classList.add('hidden');
+  $('billScenarioMode').onchange=()=>{$('billScenarioDateWrap').classList.toggle('hidden',$('billScenarioMode').value!=='move');$('billScenarioSplitWrap').classList.toggle('hidden',$('billScenarioMode').value!=='split');pendingBillScenario=null;$('applyBillScenario').disabled=true;$('billScenarioResult').classList.add('hidden');};$('billScenarioSelect').onchange=()=>{pendingBillScenario=null;$('applyBillScenario').disabled=true;$('billScenarioResult').classList.add('hidden');const b=state.bills.find(x=>x.id===$('billScenarioSelect').value);if(b&&b.nextDue)$('billScenarioDate').value=b.nextDue;};
+  $('billForm').onsubmit=e=>{e.preventDefault();const id=$('billId').value,old=state.bills.find(x=>x.id===id);const due=$('billDue').value,frequency=$('billFrequency').value,unknown=$('billAmountUnknown').checked,raw=$('billAmount').value,amount=unknown?0:Number(raw);const endMode=$('billEndMode').value,endDate=$('billEndDate').value,endCount=Number($('billEndCount').value)||null;if(!unknown&&!(amount>0))return toast('Enter an amount or mark it as unknown.');if(endMode==='date'&&!endDate)return toast('Choose an end date.');if(endMode==='count'&&!(endCount>0))return toast('Enter the number of payments.');const nextDue=due|| (frequency==='manual'?null:guessDue({frequency,dueText:'',dayOfMonth:null}));const b={id:id||uid(),name:$('billName').value.trim(),amount,amountUnknown:unknown,frequency,nextDue,priority:$('billPriority')?.value||'essential',dayOfMonth:due?parseDate(due).getDate():null,active:true,endMode,endDate:endMode==='date'?endDate:null,endCount:endMode==='count'?endCount:null,paymentsMade:old?.paymentsMade||0};if(id)state.bills=state.bills.map(x=>x.id===id?{...x,...b}:x);else state.bills.push(b);save();resetBillForm();render();toast('Expense saved.');};
   $('cancelBillEdit').onclick=resetBillForm;$('billDue').value=today;if($('billPriority'))$('billPriority').value='essential';
   $('purchaseForm').onsubmit=e=>{e.preventDefault();const id=$('purchaseId').value;const p={id:id||uid(),name:$('purchaseName').value.trim(),cost:Number($('purchaseCost').value)||0,category:$('purchaseCategory').value,details:$('purchaseDetails').value.trim(),active:true};if(id)state.purchases=state.purchases.map(x=>x.id===id?p:x);else state.purchases.push(p);$('purchaseForm').reset();$('purchaseId').value='';save();render();toast('Wishlist item saved.');};
   $('purchaseSelect').onchange=()=>{$('purchasePrice').dataset.touched='';const p=state.purchases.find(x=>x.id===$('purchaseSelect').value);if(p)$('purchasePrice').value=p.cost;};
