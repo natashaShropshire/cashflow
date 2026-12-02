@@ -1,10 +1,10 @@
 {
-  "name": "Cashflow Command Center",
-  "short_name": "Cashflow",
+  "name": "Mallard",
+  "short_name": "Mallard",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f3f7f6",
-  "theme_color": "#102a35",
+  "background_color": "#f5f1e8",
+  "theme_color": "#092e24",
   "icons": [
     {
       "src": "icon-192.png",

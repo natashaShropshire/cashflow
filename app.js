@@ -443,10 +443,10 @@ function editEntry(id){
 }
 function exportBackup(){
   const blob=new Blob([JSON.stringify({...state,backupCreated:new Date().toISOString()},null,2)],{type:'application/json'});
-  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`cashflow-backup-${today}.json`;a.click();URL.revokeObjectURL(url);toast('Backup file created.');
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`mallard-backup-${today}.json`;a.click();URL.revokeObjectURL(url);toast('Backup file created.');
 }
 function restoreBackup(file){
-  const reader=new FileReader();reader.onload=()=>{try{const incoming=JSON.parse(reader.result);if(!incoming||!Array.isArray(incoming.transactions)||!Array.isArray(incoming.bills)||!Array.isArray(incoming.purchases))throw new Error('Not a Cashflow backup');state={...incoming,settings:{...defaultSettings(),...(incoming.settings||{})},workdays:incoming.workdays||[],incomes:incoming.incomes||[]};save();render();toast('Backup restored successfully.');}catch(e){toast('Could not restore that backup.');}};reader.readAsText(file);
+  const reader=new FileReader();reader.onload=()=>{try{const incoming=JSON.parse(reader.result);if(!incoming||!Array.isArray(incoming.transactions)||!Array.isArray(incoming.bills)||!Array.isArray(incoming.purchases))throw new Error('Not a Mallard backup');state={...incoming,settings:{...defaultSettings(),...(incoming.settings||{})},workdays:incoming.workdays||[],incomes:incoming.incomes||[]};save();render();toast('Backup restored successfully.');}catch(e){toast('Could not restore that backup.');}};reader.readAsText(file);
 }
 function openWelcome(){
   $('demoBars').dataset.changed='0';$('demoLowestLabel').textContent='Lowest before change';$('demoLowest').textContent='-$160';$('demoLowest').className='demo-negative';$('demoExplanation').textContent='The forecast spots a shortfall before it happens. Alex can explore moving a bill, adjusting spending, or another realistic option.';$('demoTryChange').textContent='Try moving a bill in this example';
@@ -464,7 +464,7 @@ const WIZARD_STEPS=[
     `},
   {title:'Add your income',time:'About 5–10 minutes',eyebrow:'STEP 2 · INCOME',body:()=>{
     const existing=(state.incomes||[]).filter(x=>x.active!==false);
-    return `<p class="wizard-lead">Tell Cashflow when money normally comes in. Regular income gives the forecast a much clearer picture of what you'll have available.</p>
+    return `<p class="wizard-lead">Tell Mallard when money normally comes in. Regular income gives the forecast a much clearer picture of what you'll have available.</p>
       ${existing.length?`<div class="wizard-note"><b>We found ${existing.length} scheduled income source${existing.length===1?'':'s'} already saved.</b><p>${existing.map(x=>`${esc(x.name)} · ${money(x.amount)} · ${freqLabel(x.frequency)}`).join('<br>')}</p></div>`:''}
       <div class="wizard-subheading">Add a recurring income source</div>
       <form id="wizIncomeForm" class="form-grid wizard-form">
@@ -503,7 +503,7 @@ const WIZARD_STEPS=[
     <label class="check-line"><input type="checkbox" id="wizSkipSpending" ${state.settings.weeklySpendingSkipped?'checked':''}> I want to skip this for now</label>
     `},
   {title:'Set your starting balance',time:'About 2 minutes',eyebrow:'STEP 5 · LAUNCH YOUR FORECAST',body:()=>`
-    <p class="wizard-lead">This is the final piece. Enter the money you want included in your forecast as of today. From here, Cashflow will project what happens as income arrives and expenses are paid.</p>
+    <p class="wizard-lead">This is the final piece. Enter the money you want included in your forecast as of today. From here, Mallard will project what happens as income arrives and expenses are paid.</p>
     <label class="field"><span>Combined available balance today ($)</span><input id="wizStartingBalance" type="number" step=".01" value="${Number(state.settings.startingBalance??0)}" placeholder="0.00"></label>
     <label class="field"><span>Minimum balance you'd like to keep ($)</span><input id="wizBuffer" type="number" step=".01" value="${Number(state.settings.greenThreshold??100)}"></label>
     <div class="wizard-note"><b>What happens next?</b><p>We'll calculate your projected daily balance, find the lowest point in your chosen forecast window, and flag dates that cross your personal comfort thresholds. You can adjust the green, warning, and critical levels in Settings.</p></div>
@@ -567,7 +567,7 @@ function init(){
   $('simulatePurchase').onclick=simulatePurchase;
   $('startingForm').onsubmit=e=>{e.preventDefault();state.settings.startingBalance=Number($('startingBalance').value)||0;state.settings.startingDate=$('startingDate').value||today;state.settings.buffer=Number($('startingBuffer').value)||0;state.settings.startingPointSet=true;save();render();toast('Starting point saved.');};
   $('importBackup').onchange=e=>{if(e.target.files[0])restoreBackup(e.target.files[0]);e.target.value='';};
-  $('resetData').onclick=()=>{if(confirm('This permanently deletes the Cashflow data stored in this browser. Export a backup first. Continue?')){localStorage.removeItem(STORAGE);location.reload();}};
+  $('resetData').onclick=()=>{if(confirm('This permanently deletes the Mallard data stored in this browser. Export a backup first. Continue?')){localStorage.removeItem(STORAGE);location.reload();}};
   $('timelineRange').value=state.settings.forecastRange||'90';
   $('wizardClose').onclick=()=>closeSetupWizard();$('wizardSaveExit').onclick=()=>closeSetupWizard(true);$('wizardBack').onclick=()=>wizardMove(-1);$('wizardNext').onclick=()=>wizardMove(1);
   $('wizardContent').addEventListener('submit',e=>{e.preventDefault();});

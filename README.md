@@ -1,4 +1,4 @@
-# Cashflow Command Center
+# Mallard
 
 A mobile-first, local-only cashflow planning web app. New installs start with a blank data set. Personal financial information is stored in the browser's local storage and is not uploaded by the app.
 
@@ -58,7 +58,7 @@ Serve this folder over localhost (for example with Python's `http.server`) and o
 This release has been checked for JavaScript syntax, required DOM ID references, and archive integrity. The guided setup stores recurring income and bills locally and adds a weekly everyday-spending estimate when selected. It has not yet received a full cross-browser or iPhone Safari acceptance test. The new introductory demo uses fictional example data only. The app currently forecasts one combined starting balance; separate multi-account balances and account-to-account transfers are not yet implemented.
 
 
-## Version 9 changes
+## Version 9 changes (inherited)
 - Uses the GitHub Safe v1 blank starter-data baseline.
 - Adds expense end conditions (never, date, payment count), adjustable amount/date tags, and unknown-amount placeholders.
 - Adds split-payment what-if scenarios, compact preview/apply controls, and interactive chart point details.
@@ -78,3 +78,15 @@ Version 9 adds:
 - Expense terminology replaces Bills in the user-facing navigation and forms.
 
 The v9 starter data is blank and generic, using the clean GitHub Safe v1 seed template. Existing local browser data is stored separately and is not replaced by the blank starter file when an existing local profile is already present.
+
+
+## Version 10: Mallard rebrand
+- Rebrands the app as Mallard and updates the browser title and home-screen name.
+- Uses the supplied Mallard feather artwork for the in-app brand mark and app icons.
+- Applies a mallard-inspired palette: deep forest green, teal, warm ivory, copper, and antique gold.
+- Preserves v9 forecasting, setup, expenses, split-payment scenarios, payroll estimates, and local-only data behavior.
+- Keeps the existing browser storage key for same-origin profile continuity.
+
+## Version 11 branding correction
+
+Version 11 uses the exact supplied Mallard feather-and-wordmark artwork for all app icon sizes, the Apple touch icon, the header mark, and the welcome screen. Icon assets preserve the full square artwork rather than a cropped legacy symbol. The service-worker cache is versioned `mallard-v11` to ensure updated assets are fetched. Existing local browser data remains under the same storage key.

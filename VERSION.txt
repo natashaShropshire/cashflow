@@ -1,13 +1,6 @@
-Cashflow Command Center
-Version: 9
-Release date: 2026-11-30
+Mallard
+Version 11 | 2026-12-02
 
-Highlights:
-- Recurring expenses can end with no end date, on a selected date, or after a chosen number of payments
-- Expense flexibility tags: Adjustable amount and Adjustable date
-- Unknown-amount expense placeholders and suggested expense names
-- Guided setup accepts a $0 starting balance and carries entered income/expense data into the forecast
-- Expense what-if planner supports split payments across custom dates and amounts
-- Preview and apply actions are compact side-by-side buttons
-- Forecast graph supports tapping/clicking anywhere to reveal the exact date and projected balance
-- Blank, generic starter data based on the GitHub Safe v1 template
+This release corrects the app branding so the supplied Mallard feather-and-wordmark artwork is used consistently for the app icon, iOS home-screen touch icon, PWA icons, header mark, and welcome screen. The complete artwork is preserved rather than using a cropped legacy duck/mark. The service-worker cache is bumped to v11 so updated branding assets are fetched.
+
+All v10 cashflow functionality and the blank generic starter data are preserved. The browser storage key remains unchanged.

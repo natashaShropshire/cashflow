@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#102a35">
+  <meta name="theme-color" content="#092e24">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Cashflow">
-  <title>Cashflow Command Center</title>
+  <meta name="apple-mobile-web-app-title" content="Mallard">
+  <title>Mallard</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="stylesheet" href="styles.css">
@@ -15,7 +15,7 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <div class="brand"><div class="brand-mark">↗</div><div><div class="eyebrow">PERSONAL FINANCE</div><h1>Cashflow <span>Command</span></h1></div></div>
+      <div class="brand"><img class="brand-mark" src="mallard-mark.png" alt="Mallard feather logo"><div><div class="eyebrow">CASHFLOW PLANNING</div><h1>Mallard</h1></div></div>
       <button class="icon-button" id="backupTop" aria-label="Backup data" title="Backup data">⇩</button>
     </header>
 
@@ -266,8 +266,8 @@
   </div>
   <dialog id="welcomeDialog" class="welcome-dialog">
     <div class="welcome-dialog-inner">
-      <div class="dialog-head"><span class="eyebrow">WELCOME TO CASHFLOW COMMAND CENTER</span><button class="icon-button" id="closeWelcome" aria-label="Close introduction">×</button></div>
-      <div class="welcome-hero"><div class="welcome-symbol">↗</div><p class="eyebrow">SEE WHAT'S COMING</p><h2>Know where your money is headed.</h2><p>Cashflow turns your starting balance, income, expenses, and spending into a day-by-day picture of your future balance. The goal is to spot tight spots early, explore options, and make a plan that works for you.</p></div>
+      <div class="dialog-head"><span class="eyebrow">WELCOME TO MALLARD</span><button class="icon-button" id="closeWelcome" aria-label="Close introduction">×</button></div>
+      <div class="welcome-hero"><div class="welcome-symbol"><img src="mallard-logo.webp" alt="Mallard feather and wordmark"></div><p class="eyebrow">SEE WHAT'S COMING</p><h2>Know where your money is headed.</h2><p>Mallard turns your starting balance, income, expenses, and spending into a day-by-day picture of your future balance. The goal is to spot tight spots early, explore options, and make a plan that works for you.</p></div>
       <div class="demo-card">
         <div class="demo-card-heading"><div><b>Try a fictional example</b><small>Alex starts with $1,200 and has income and expenses scheduled.</small></div><span class="demo-tag">INTERACTIVE</span></div>
         <div class="demo-kpis"><div><small>Starting balance</small><b>$1,200</b></div><div><small id="demoLowestLabel">Lowest before change</small><b class="demo-negative" id="demoLowest">-$160</b></div></div>
